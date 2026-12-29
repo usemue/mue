@@ -1,10 +1,12 @@
-name: Something is broken
-description: Mue does something it should not, or does not do what it should.
+name: A bug you can reproduce
+description: Mue does something it should not, and you have the steps that show it.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
+        Issues are for bugs with steps to reproduce them. Anything else goes to the
+        [discussions](https://github.com/usemue/mue/discussions), and is closed here.
         A vulnerability? [Report it privately](https://github.com/usemue/mue/security/advisories/new) instead.
         Take tokens, secrets, names and private addresses out of what you paste.
   - type: textarea
@@ -39,3 +41,12 @@ body:
     attributes:
       label: Where it runs
       description: Operating system, `bun --version`, browser or phone, and anything in the logs around that time.
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send it
+      options:
+        - label: I reproduced this myself, with the steps above, on the latest release.
+          required: true
+        - label: I looked for it in the issues and the discussions, and it is not there.
+          required: true

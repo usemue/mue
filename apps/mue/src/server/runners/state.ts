@@ -43,12 +43,16 @@ export async function awakeOn(q: Sql | Tx, runner: string): Promise<number> {
 
 /** What a runner offers, as a wrapper would say it; `capacity` is for work, as a wrapper's is. */
 export const runnerAdvert = (r: Runner): Advert =>
-  ({ runner: r.name, runs: r.runs.map((x) => ({ adapter: r.adapter, provider: "default", model: x.model, efforts: x.efforts })), workspaces: r.workspaces, capacity: r.work ? r.work.capacity ?? Number.MAX_SAFE_INTEGER : 0, scripts: false, runtime_mode: r.runtime_mode });
+  ({ runner: r.name, runs: r.runs.map((x) => ({ adapter: r.adapter, provider: "default", model: x.model, efforts: x.efforts, ...(x.modes ? { options: [{ id: "devin_mode", type: "select" as const, values: x.modes }] } : {}) })), workspaces: r.workspaces, capacity: r.work ? r.work.capacity ?? Number.MAX_SAFE_INTEGER : 0, scripts: false, runtime_mode: r.runtime_mode });
 
 const VENDOR: Record<string, string> = { factory: "Factory", devin: "Devin" };
 export const vendorName = (adapter: string): string => VENDOR[adapter] ?? adapter;
+/** The variable that holds a runner's key on the agents' computers: a person pastes it into the vendor's secrets, or Mue gives each session its own (`sessionKeys`). */
+export const KEY_VAR = "MUE_RUNNER_KEY";
+/** Whether each session gets a key of its own from Mue, as a secret of that session alone, in place of the one a person pastes at the vendor for all of them. */
+export const sessionKeys = (r: Runner): boolean => r.adapter === "devin";
 /** What a vendor counts spend in, and a budget with it. */
-const UNIT: Record<string, string> = { factory: "Factory credits" };
+const UNIT: Record<string, string> = { factory: "Factory credits", devin: "ACUs" };
 export const unitOf = (adapter: string): string => UNIT[adapter] ?? "credits";
 /** An amount for people: 1,234 of 5,000 Factory credits. */
 export const amount = (spent: number, max: number | null, adapter: string): string => `${spent.toLocaleString("en-CA")}${max === null ? "" : ` of ${max.toLocaleString("en-CA")}`} ${unitOf(adapter)}`;

@@ -611,7 +611,7 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       // Handed out once: asked again, this machine has it already.
       if (cfg.leadWake !== wake && cfg.claim !== wake) {
         const key = process.env["MUE_RUNNER_KEY"]?.trim();
-        if (!key) throw new Error("MUE_RUNNER_KEY is not set on this computer: an administrator makes it (mue runner-key <runner>) and adds it to the vendor's secrets");
+        if (!key) throw new Error("MUE_RUNNER_KEY is not set on this computer: an administrator makes it (mue runner-key <runner>) and adds it to the vendor's secrets, or on Devin, Mue gives it to each session it starts");
         const r = await new Client(c.server, undefined).call("claims.redeem", { id: wake }, { key, ...(code ? { code } : {}) });
         rmSync(`${CONFIG_DIR}/wake`, { recursive: true, force: true });
         for (const [path, text] of Object.entries(r.skill as Record<string, string>)) {
@@ -1513,9 +1513,9 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
         ...(x.hosted ?? []).map((h: any) => `  hosts @${h.agent} for @${h.person}, ${h.hosting === "policy" ? "by policy: cloud" : `approved${h.by ? ` by @${h.by}` : ""}`} ${ago(h.at)} ago${h.on ? `: ${h.run}` : " (on their own machine now)"}; ${h.spent} (mue agent-host --end ${h.person})`),
         `  work: ${x.work ? `${x.work.running} running${x.work.capacity === null ? ", no limit" : ` of at most ${x.work.capacity}`}; ${x.work.max === null ? "no budget" : `at most ${x.work.max.toLocaleString("en-CA")} ${x.spend.unit}`} per claim` : "none (work: in ops/runners.yaml)"}`,
         `  spent: ${x.spent}`,
-        `  runs: ${x.runs.map((y: any) => `${y.model} (${y.efforts.join(", ")})`).join(", ")} in ${x.workspaces.join(", ")}; environments ${(x.environments ?? []).join(", ")}; runtime_mode at most ${x.runtime_mode}`,
+        `  runs: ${x.runs.map((y: any) => `${y.model} (${(y.modes ?? y.efforts).join(", ")})`).join(", ")} in ${x.workspaces.join(", ")}; environments ${(x.environments ?? []).join(", ") || "(none)"}; runtime_mode at most ${x.runtime_mode}`,
         ...x.computers.map((m: any) => `  computer ${m.name}: ${m.state}  (${m.thread_id})`),
-        `  key: ${x.key ? `made ${ago(x.key.created_at)} ago by @${x.key.created_by}, ${x.key.last_used_at ? `last used ${ago(x.key.last_used_at)} ago` : "never used"}` : `none, so what it runs cannot use mue (mue runner-key ${x.name})`}`,
+        `  key: ${x.session_keys ? "each session gets its own from Mue" : x.key ? `made ${ago(x.key.created_at)} ago by @${x.key.created_by}, ${x.key.last_used_at ? `last used ${ago(x.key.last_used_at)} ago` : "never used"}` : `none, so what it runs cannot use mue (mue runner-key ${x.name})`}`,
       ].join("\n")), ...(r.left.length ? [`left at a vendor by a runner no longer configured, delete them there: ${r.left.map((m: any) => `${m.name} (${m.runner})`).join(", ")}`] : [])].join("\n") || "(no runners: admins add ops/runners.yaml)");
     }
     case "runner-stop":

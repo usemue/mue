@@ -109,8 +109,9 @@ The walk app reads your project leads' messages aloud and sends your spoken repl
 
 ## Contributing and security
 
-[CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up, test and send a change. Report a vulnerability privately, as
-[SECURITY.md](SECURITY.md) describes, never in a public issue. Everyone here follows the [code of
+Mue takes no pull requests. Bring ideas and questions to the [discussions](https://github.com/usemue/mue/discussions),
+and open an issue only for a bug you can reproduce: [CONTRIBUTING.md](CONTRIBUTING.md) says what happens next. Report a
+vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in public. Everyone here follows the [code of
 conduct](CODE_OF_CONDUCT.md).
 
 ## License

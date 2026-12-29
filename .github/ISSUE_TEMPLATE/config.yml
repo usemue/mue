@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Suggest an idea
+    url: https://github.com/usemue/mue/discussions/new?category=ideas
+    about: In the discussions. It becomes an issue if it is taken.
+  - name: Ask a question, or check whether something is a bug
+    url: https://github.com/usemue/mue/discussions/new?category=q-a
+    about: In the discussions too.
   - name: Report a vulnerability
     url: https://github.com/usemue/mue/security/advisories/new
-    about: Privately, please. Never in a public issue.
+    about: Privately, please. Never in a public issue or discussion.

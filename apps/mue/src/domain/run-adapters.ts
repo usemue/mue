@@ -218,6 +218,44 @@ export function droppedOwnAgents(files: Files): Files {
   return out;
 }
 
+/** Every lead template whose front matter's `run` `change` changes, with its new text. */
+function changedTemplates(files: Files, change: (yaml: string) => string | null): Files {
+  const out: Files = {};
+  for (const [path, text] of Object.entries(files)) {
+    const front = TEMPLATE.test(path) ? /^---\n([\s\S]*?)\n---\n?/.exec(text) : null;
+    if (!front) continue;
+    try {
+      const yaml = change(front[1]!);
+      if (yaml !== null) out[path] = `---\n${yaml.trimEnd()}\n---\n${text.slice(front[0].length)}`;
+    } catch (e) {
+      throw new ConfigError([{ path, message: `its run cannot be rewritten (${(e as Error).message})` }]);
+    }
+  }
+  return out;
+}
+
+/**
+ * The undo of Devin (ADR 0028) alone, for a server whose only cloud adapter is Factory: its runners go, and each such run
+ * becomes one of Factory's of a model named `devin`, which nobody offers, so what would have run there waits. Factory takes
+ * the same `budget` and `environment`, which a base may share; `options.devin_mode` goes wherever it is written.
+ */
+export function droppedDevin(files: Files): Files {
+  const to = (at: string[]) => (text: string): string | null => {
+    const cut = cutPaths(text, [[...at, "options", "devin_mode"]]), now = cut ?? text;
+    const run = at.reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as RunYaml)[k] : undefined), parse(now)) as RunYaml | undefined;
+    return run?.["adapter"] === "devin" ? edit(now, (doc) => doc.setIn([...at, "adapter"], "factory"), { lineWidth: 0 }) : cut;
+  };
+  const out: Files = { ...changedRuns(files, to(RUN)), ...changedTemplates(files, to(["run"])) };
+  const path = "ops/runners.yaml", text = files[path];
+  if (text === undefined) return out;
+  try {
+    const next = cutPaths(text, Object.entries((parse(text) ?? {}) as Record<string, { adapter?: unknown } | null>).filter(([, r]) => r?.adapter === "devin").map(([name]) => [name]));
+    return next === null ? out : { ...out, [path]: next };
+  } catch (e) {
+    throw new ConfigError([{ path, message: `its Devin runners cannot be taken out (${(e as Error).message})` }]);
+  }
+}
+
 /**
  * The undo of runners (ADR 0028), for a server that refuses `ops/runners.yaml` and `adapter: factory`: the file goes, and
  * each such run becomes one of a T3 Code provider named `factory`, which nobody offers, without its budget. So every revision still compiles,
@@ -236,22 +274,13 @@ export function droppedRunners(given: Files): Record<string, string | null> {
   };
   const out: Record<string, string | null> = { ...budgets, ...changedRuns(files, to(RUN)) };
   if (files["ops/runners.yaml"] !== undefined) out["ops/runners.yaml"] = null;
-  for (const [path, text] of Object.entries(files)) {
-    const front = TEMPLATE.test(path) ? /^---\n([\s\S]*?)\n---\n?/.exec(text) : null;
-    if (!front) continue;
-    try {
-      const yaml = to(["run"])(front[1]!);
-      if (yaml !== null) out[path] = `---\n${yaml.trimEnd()}\n---\n${text.slice(front[0].length)}`;
-    } catch (e) {
-      throw new ConfigError([{ path, message: `its run cannot be rewritten (${(e as Error).message})` }]);
-    }
-  }
-  return out;
+  return { ...out, ...changedTemplates(files, to(["run"])) };
 }
 
-/** The undo of work on cloud runners (ADR 0028) alone, for a server that runs leads there only: a channel's `process.run.environment` and a runner's `work`, which it refuses. */
-export function droppedWork(files: Files): Files {
-  const out = changedRuns(files, (text) => cutPaths(text, [[...RUN, "environment"]]));
+/** The undo of work on cloud runners (ADR 0028) alone, for a server that runs leads there only: a channel's `process.run.environment` and a runner's `work`, which it refuses, and Devin, which came after (`droppedDevin`). */
+export function droppedWork(given: Files): Files {
+  const devin = droppedDevin(given), files = { ...given, ...devin };
+  const out = { ...devin, ...changedRuns(files, (text) => cutPaths(text, [[...RUN, "environment"]])) };
   const path = "ops/runners.yaml", text = files[path];
   if (text === undefined) return out;
   try {

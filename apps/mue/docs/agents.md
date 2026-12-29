@@ -445,8 +445,9 @@ person's next conversation (`/mue new`) makes a new agent, which they set up aga
 
 ## Cloud runners
 
-Project leads and channel work can run on a cloud account, with no machine of yours on (ADR 0028). Factory is the one vendor so
-far. Each lead, and each thread worked there, gets a computer of its own, which pauses when idle.
+Project leads and channel work can run on a cloud account, with no machine of yours on (ADR 0028), at Factory
+or Devin. Each lead, and each thread worked there, gets a computer of its own, which pauses when idle. The steps below are Factory's;
+"Devin" says what differs there.
 
 1. **Factory.** Use one organization per trust level: every droid in one can read all of its secrets. Make an environment
    whose set-up installs `mue` (`curl -fsSL https://<your mue>/cli/install.sh | sh`), so that each computer comes with it: a
@@ -508,7 +509,40 @@ process:
 - Use an organization, a runner and an agent for work apart from the ones for leads and assistants: every droid of an organization
   can read all of its secrets.
 
-**Budgets** are whole numbers of what the vendor counts (Factory credits), for a calendar month in UTC. A first turn costs
+**Devin.** Each session is a computer of its own, so there is no environment to make and no runner key to paste:
+
+```yaml
+# ops/runners.yaml
+devin:
+  adapter: devin
+  secret: devin-key
+  agents: [builder]
+  runs: [{ model: devin, modes: [fusion, normal] }]  # the modes its runs may name; the first when a run names none. [fusion] if left out
+  workspaces: [main]
+  environments: { site: acme/site }                  # may be left out: repositories that a session opens, by names of yours
+  runtime_mode: full-access                          # Devin has no lower level
+  max_budget: 100                                    # ACUs in a calendar month
+  work: { capacity: 1, budget: { max: 5 } }          # ACUs for each claim
+
+# a channel
+process:
+  run: { adapter: devin, model: devin, options: { devin_mode: normal }, workspace: main, environment: site, budget: { max: 5, warn_at: 4 } }
+```
+
+- **The API key** is a service user's (Settings, Devin API, Service users), made in the organization that is to run the work. Its role must let it
+  use, view and manage the organization's sessions.
+- **A shared organization:** members who may view its sessions can read what Mue sends there and what the agent writes. Send only work that they may
+  read. Mue's sessions are tagged `mue`, with the claim's ID.
+- **Keys:** Mue gives each session a key of its own, as a secret of that session, and it stops with the session. The agent swaps it for its pass with the code
+  from the message, as on Factory. It installs `mue` itself when it is missing, from your Mue server, which it must be able to reach.
+- **Access:** a step or a lead channel that asks for a `runtime_mode` below `full-access` does not go there, and `mue why` or the project's page says so. What else
+  never goes there is as listed under "Work" above. People's own agents do not run there either.
+- **Limits** are whole ACUs, so the smallest is 1. A small turn costs 0.02 to 0.07. Mue stops a claim at its limit, and gives each session a limit that Devin itself holds, for when
+  Mue is not running: what is left of a lead's month, or 3 times a claim's budget. That limit cannot be raised later. When too little of it is left for the next
+  claim, that one starts a new session, and files that were not pushed are lost.
+- **A mode that your organization does not have** fails the run, and Devin's answer in the thread says which it has.
+
+**Budgets** are whole numbers of what the vendor counts (Factory credits, or Devin's ACUs), for a calendar month in UTC. On Factory a first turn costs
 about 20,000 credits and later ones 1,000 to 10,000. The summary of a wake that finished, or that a budget stopped, says what
 it spent.
 
@@ -536,4 +570,6 @@ or delete anything with, and `mue runners` names the computers that are left.
 budgets, run `mue-server admin drop-runners --budgets` instead: it takes both keys out and keeps the leads and their computers.
 That server holds no limit, so every runner is stopped until you start it (`mue runner-start <runner>`). To a server whose runners
 take no work, run `mue-server admin drop-runners --work`: it puts their work back in the queue, and takes `work:` and
-`environment:` out. The other two do that too.
+`environment:` out. The other two do that too. To a server with Factory runners and without Devin, take Devin runs out of every
+`project.yaml` and run `mue-server admin drop-runners --devin`: it stops Devin's sessions, puts their work back in the queue, takes the
+Devin runners out and leaves Factory's alone. All of the others do that too.

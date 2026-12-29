@@ -8,9 +8,10 @@ export type Json = Record<string, unknown>;
 
 /**
  * What a session runs, `runtime_mode` already held to its runner's ceiling. `environment`: the vendor's ID of the one its
- * computer must be made from, where the channel names one; the loop's to see to, not an adapter's.
+ * computer must be made from, where the channel names one: the loop's to see to where an adapter has `machines`, else
+ * the adapter's. `mode`: Devin's, in place of a model.
  */
-export interface RunnerRun { model: string; effort: string; runtime_mode: string; environment?: string }
+export interface RunnerRun { model: string; effort: string; runtime_mode: string; environment?: string; mode?: string }
 
 /** A session as `claims.runtime_ref` keeps it: `url` is where a person opens it at the vendor. */
 export interface Ref { kind: AdapterKind; id: string; url: string }
@@ -22,6 +23,8 @@ export interface Poll {
   /** `working`: its turn goes on; `idle`: it answered the last message and stopped; `failed`: the vendor gave up on it, `detail` says how. */
   run: "working" | "idle" | "failed";
   detail?: string;
+  /** With `failed`: the account's credits or quota are what ended it, which holds for the whole runner. */
+  spent_out?: boolean;
   /**
    * What it asked leave for beyond its access, by the vendor's ID for the ask: declined already, since nobody watches it
    * there. An ask is in a poll's `state` before it is declined, so that one whose answer was lost is still said.
@@ -61,9 +64,10 @@ export interface Adapter {
   machines?: Machines;
   /**
    * A new session, given `text`. Where that takes more than one call, `still` is asked before the one that sends the text:
-   * when it says no, nothing is sent, what was made is ended, and there is no session.
+   * when it says no, nothing is sent, what was made is ended, and there is no session. `secrets`: variables for this session
+   * alone, and `limit`: the most it may ever spend, a whole number. Both only where the vendor has them (`sessionKeys`).
    */
-  start(i: { run: RunnerRun; machine: string | null; text: string; mark: string; still: () => Promise<boolean> }): Promise<Session | null>;
+  start(i: { run: RunnerRun; machine: string | null; text: string; mark: string; still: () => Promise<boolean>; secrets?: Record<string, string>; limit?: number | null }): Promise<Session | null>;
   /** Give it a message, also in the middle of a turn. */
   send(s: Session, text: string): Promise<Json>;
   /**
@@ -116,9 +120,9 @@ export function problemOf(status: number): VendorProblem {
   return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500 ? "busy" : "bad";
 }
 
-/** A JSON call with a bearer key. The key never reaches an error's text, whatever the vendor echoes. */
-export async function callJson<T = Json>(base: string, key: string, method: string, path: string, body?: unknown, timeout = CALL_MS): Promise<T> {
-  const clean = (s: string) => s.replaceAll(key, "[key]");
+/** A JSON call with a bearer key. Neither the key nor what is in `hide` reaches an error's text, whatever the vendor echoes. */
+export async function callJson<T = Json>(base: string, key: string, method: string, path: string, body?: unknown, timeout = CALL_MS, hide: readonly string[] = []): Promise<T> {
+  const clean = (s: string) => [key, ...hide].reduce((t, x) => t.replaceAll(x, "[key]"), s);
   let res: Response, text: string;
   try {
     res = await fetch(`${base}${path}`, {
@@ -131,7 +135,7 @@ export async function callJson<T = Json>(base: string, key: string, method: stri
   } catch (e) {
     throw new VendorError("busy", clean(`${method} ${path}: no answer (${e instanceof Error ? e.message : String(e)})`));
   }
-  if (!res.ok) throw new VendorError(problemOf(res.status), clean(`${method} ${path}: HTTP ${res.status}${text ? `: ${text.slice(0, 300)}` : ""}`));
+  if (!res.ok) throw new VendorError(problemOf(res.status), `${method} ${path}: HTTP ${res.status}${text ? `: ${clean(text).slice(0, 300)}` : ""}`);
   try {
     // Postgres stores no NUL, and a reply it refused would be read again for ever.
     return (text ? JSON.parse(text, (_, v) => (typeof v === "string" ? v.replaceAll("\0", "") : v)) : {}) as T;

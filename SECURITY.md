@@ -3,10 +3,11 @@
 ## Report a vulnerability
 
 **Report it privately, through GitHub: [open a report](https://github.com/usemue/mue/security/advisories/new).** Only
-the maintainers see it. Never use a public issue or pull request for it.
+the maintainers see it. Never use a public issue or discussion for it.
 
 Say what an attacker can do, what they need first (a member account, a claim token, the network), the version or commit,
-and the steps to reproduce. Test only against a Mue of your own.
+and the steps to reproduce. Test only against a Mue of your own. Check that it is real before you send it: we close
+reports that nobody reproduced. Do not send a patch: we write the fix ourselves.
 
 We aim to answer within a week, to tell you what we make of it, and to agree with you on when to publish. We credit you
 in the advisory unless you would rather not. There is no bounty.

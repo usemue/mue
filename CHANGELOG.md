@@ -3,6 +3,13 @@
 What changes for people who run or use Mue, newest first. Versions follow [Semantic Versioning](https://semver.org):
 while the first number is 0, the second one goes up for a change that needs something from you.
 
+## 0.1.1 (2026-12-29)
+
+- Bump markdown-it from 14.3.3 to 15.2.1 in /apps/mue
+- Bump the minor group across 1 directory with 4 updates
+- Take no outside pull requests: ideas go to discussions, issues are reproducible bugs
+- Devin adapter: leads and channel work on Devin
+
 ## 0.1.0 (2026-12-29)
 
 The first public release of Mue:

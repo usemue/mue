@@ -15,7 +15,7 @@ import { COMPANY, DEFAULT_GROUPS, ROLE, slug, type ContactGroup } from "./rolode
 import { sha256 } from "./ids.ts";
 import { BUILTIN_LEAD } from "./lead-default.ts";
 import type { Reroute } from "./reroute.ts";
-import { effectiveRun, hashedProcess, type LeadRun, readLeadRun, readRun, SERVER_ADAPTERS, type Run, wholeAmount } from "./runs.ts";
+import { DEVIN_MODEL, DEVIN_MODES, effectiveRun, hashedProcess, type LeadRun, readLeadRun, readRun, SERVER_ADAPTERS, type Run, wholeAmount } from "./runs.ts";
 import { RUNTIME_MODES } from "./runtime-mode.ts";
 
 export type Files = Record<string, string>;
@@ -180,9 +180,10 @@ export interface Runner {
   base_url: string | null;
   /** Member IDs. */
   agents: string[];
-  runs: { model: string; efforts: string[] }[];
+  /** `modes`: a Devin runner's alone, the default first. */
+  runs: { model: string; efforts: string[]; modes?: string[] }[];
   workspaces: string[];
-  /** The vendor's ID of the environment a computer is made from when the channel names none. */
+  /** The vendor's ID of the environment a computer is made from when the channel names none; empty: none, which only a Devin runner may have. */
   environment: string;
   /** The vendor's IDs, by the names a channel's `run.environment` uses. */
   environments: Readonly<Record<string, string>>;
@@ -926,7 +927,9 @@ function compileRunners(defs: typeof RunnersFile.Type, at: Pick<Snapshot, "membe
         agents.push(m.id);
       }
     }
+    const devin = d.adapter === "devin";
     if (own?.hosted?.runner === name) {
+      if (devin) err(`${name}: adapter devin does not run people's own agents: name another runner in own_agents.hosted`);
       if (d.agents.length) err(`${name}: agents: own_agents.hosted names this runner, so it is for people's own agents alone: leave agents empty, and give other leads a runner, and an account at the vendor, of their own`);
       if (d.work) err(`${name}: work: own_agents.hosted names this runner, so it is for people's own agents alone, which take no channel work there: leave work out`);
       if (d.max_budget === undefined) err(`${name}: max_budget: say what people's own agents may spend together in a month, or unlimited`);
@@ -934,10 +937,22 @@ function compileRunners(defs: typeof RunnersFile.Type, at: Pick<Snapshot, "membe
     }
     if (!d.runs.length) err(`${name}: runs: name at least one model`);
     for (const r of d.runs) if (r.model === "any" || !r.model.trim() || /\s/.test(r.model)) err(`${name}: runs: name one model; '${r.model}' is not one`);
+    for (const r of d.runs) {
+      if (!devin) {
+        if (r.modes) err(`${name}: runs: modes are Devin's alone`);
+        continue;
+      }
+      if (r.model !== DEVIN_MODEL || r.efforts || d.runs.length > 1) err(`${name}: runs: Devin has no models and no efforts: write one run, { model: ${DEVIN_MODEL}, modes: [fusion] }`);
+      const bad = r.modes?.filter((m) => !(DEVIN_MODES as readonly string[]).includes(m)) ?? [];
+      if (bad.length || r.modes?.length === 0) err(`${name}: runs: modes: name at least one of ${DEVIN_MODES.join(", ")}${bad.length ? `, not ${bad.join(", ")}` : ""}`);
+    }
+    // Devin takes no access level: a lower one here would be a promise that nobody keeps.
+    if (devin && d.runtime_mode !== "full-access") err(`${name}: runtime_mode: Devin gives every session full access, so write full-access`);
     if (!d.workspaces.length || d.workspaces.includes("any")) err(`${name}: workspaces: name each one; 'any' is not a workspace`);
-    const envs = Object.keys(d.environments);
-    if (!envs.length) err(`${name}: environments: name at least one, with the vendor's ID for it`);
-    else if (d.environment === undefined && envs.length > 1) err(`${name}: environment: say which of ${envs.join(", ")} a computer is made from when a channel names none`);
+    const environments = d.environments ?? {}, envs = Object.keys(environments);
+    if (!envs.length) {
+      if (!devin || d.environment !== undefined) err(`${name}: environments: name at least one, with the vendor's ID for it`);
+    } else if (d.environment === undefined && envs.length > 1) err(`${name}: environment: say which of ${envs.join(", ")} a computer is made from when a channel names none`);
     else if (d.environment !== undefined && !envs.includes(d.environment)) err(`${name}: environment '${d.environment}' is not one of its environments (${envs.join(", ")})`);
     if (!(RUNTIME_MODES as readonly string[]).includes(d.runtime_mode)) err(`${name}: runtime_mode is one of ${RUNTIME_MODES.join(", ")}`);
     const capacity = d.capacity ?? 4;
@@ -948,8 +963,8 @@ function compileRunners(defs: typeof RunnersFile.Type, at: Pick<Snapshot, "membe
       return v === "unlimited" ? null : v;
     };
     out.set(name, {
-      name, adapter: d.adapter, secret: d.secret, base_url: d.base_url?.replace(/\/+$/, "") ?? null, agents, runs: d.runs.map((r) => ({ model: r.model, efforts: [...(r.efforts?.length ? r.efforts : ["default"])] })),
-      workspaces: [...d.workspaces], environment: d.environments[d.environment ?? envs[0] ?? ""] ?? "", environments: { ...d.environments }, runtime_mode: d.runtime_mode, capacity: capacity === "unlimited" ? null : capacity, max_budget: d.max_budget === "unlimited" ? null : d.max_budget ?? null,
+      name, adapter: d.adapter, secret: d.secret, base_url: d.base_url?.replace(/\/+$/, "") ?? null, agents, runs: d.runs.map((r) => ({ model: r.model, efforts: [...(r.efforts?.length ? r.efforts : ["default"])], ...(devin ? { modes: [...(r.modes ?? ["fusion"])] } : {}) })),
+      workspaces: [...d.workspaces], environment: environments[d.environment ?? envs[0] ?? ""] ?? "", environments: { ...environments }, runtime_mode: d.runtime_mode, capacity: capacity === "unlimited" ? null : capacity, max_budget: d.max_budget === "unlimited" ? null : d.max_budget ?? null,
       work: d.work ? { capacity: amount(d.work.capacity ?? 1, "work.capacity"), max: amount(d.work.budget.max, "work.budget.max") } : null,
     });
   }

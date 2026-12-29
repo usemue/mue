@@ -28,7 +28,7 @@ import { gatewayPort, previewDomain } from "../domain/previews.ts";
 import { previewGateway, Tunnels } from "./preview-gateway.ts";
 import { startupClock } from "./startup.ts";
 import { dropOwnAgents, dropOwnAgentSetup, noticeOfflineOwnAgents } from "./own-agents.ts";
-import { dropBudgets, dropHostedAssistants, dropRunners, dropWork } from "./runners/admin.ts";
+import { dropBudgets, dropDevin, dropHostedAssistants, dropRunners, dropWork } from "./runners/admin.ts";
 import { adapterFor, RunnerLoop } from "./runners/loop.ts";
 import { VERSION } from "../version.ts";
 
@@ -244,6 +244,7 @@ switch (cmd) {
     break;
   case "admin": {
     const [sub, a1] = args;
+    const leftAtDevin = (left: string[]) => left.length && console.log(`these sessions could not be stopped, stop them at Devin: ${left.join(", ")}`);
     if (sub === "setup") {
       await ensureSeeded(ctx, flag("owner") ?? process.env["USER"] ?? "owner", flag("name") ?? flag("owner") ?? "Owner");
     } else if (sub === "login-url") {
@@ -342,26 +343,34 @@ WantedBy=default.target
       console.log(`took own_agents.policy and setup_guidance out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
     } else if (sub === "drop-hosted-assistants") {
       // Before putting back a server from before hosted assistants (docs/agents.md, Own agents).
-      const { revisions } = await dropHostedAssistants(ctx);
+      const { revisions, left } = await dropHostedAssistants(ctx);
       console.log(`took hosted assistants out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
+      leftAtDevin(left);
     } else if (sub === "drop-runners" && a1 === "--budgets") {
       // Before putting back a server with cloud runners and without budgets (docs/agents.md, Cloud runners).
-      const { revisions, stopped } = await dropBudgets(ctx);
+      const { revisions, stopped, left } = await dropBudgets(ctx);
       console.log(`took budget: and max_budget: out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
       if (stopped.length) console.log(`stopped ${stopped.join(", ")}, since that server holds no budget: start each again with mue runner-start <runner>`);
+      leftAtDevin(left);
     } else if (sub === "drop-runners" && a1 === "--work") {
       // Before putting back a server that runs leads on cloud runners and no work (docs/agents.md, Cloud runners).
-      const { revisions, ended } = await dropWork(ctx);
+      const { revisions, ended, left } = await dropWork(ctx);
       console.log(`ended ${ended} work claim${ended === 1 ? "" : "s"} on cloud runners, and took work: and environment: out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
+      leftAtDevin(left);
+    } else if (sub === "drop-runners" && a1 === "--devin") {
+      // Before putting back a server that runs Factory alone (docs/agents.md, Cloud runners).
+      const { revisions, left } = await dropDevin(ctx);
+      console.log(`ended the Devin runners' runs, and took them and Devin runs out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
+      leftAtDevin(left);
     } else if (sub === "drop-runners" && a1 !== undefined) {
-      throw new Error(`drop-runners takes --work, --budgets or nothing, not ${a1}: without it, every runner and its computers go`);
+      throw new Error(`drop-runners takes --devin, --work, --budgets or nothing, not ${a1}: without it, every runner and its computers go`);
     } else if (sub === "drop-runners") {
       // Before putting back a server from before cloud runners (docs/agents.md, Cloud runners).
       const { revisions, left } = await dropRunners(ctx, adapterFor);
-      console.log(`ended the runners' wakes and keys, and took runners.yaml and Factory runs out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-      if (left.length) console.log(`these computers could not be deleted, delete them at the vendor: ${left.join(", ")}`);
+      console.log(`ended the runners' wakes and keys, and took runners.yaml and cloud runs out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
+      if (left.length) console.log(`these computers and sessions are left, delete or stop them at the vendor: ${left.join(", ")}`);
     } else {
-      console.log("usage: mue-server admin setup|login-url <handle>|ticket <cli-login|host> <handle>|install-units|backup [dir]|drop-run-adapters|drop-run-options|drop-run-overrides|drop-reroutes|drop-contacts|drop-contact-agents|drop-dms|drop-own-agents|drop-own-agent-setup|drop-hosted-assistants|drop-runners [--work|--budgets]");
+      console.log("usage: mue-server admin setup|login-url <handle>|ticket <cli-login|host> <handle>|install-units|backup [dir]|drop-run-adapters|drop-run-options|drop-run-overrides|drop-reroutes|drop-contacts|drop-contact-agents|drop-dms|drop-own-agents|drop-own-agent-setup|drop-hosted-assistants|drop-runners [--devin|--work|--budgets]");
     }
     await tsql.end();
     await sql.end();

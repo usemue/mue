@@ -38,7 +38,7 @@ android {
 
 dependencies {
     implementation(files("libs/sherpa-onnx-2.0.2.aar"))
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.core:core-telecom:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation("junit:junit:4.13.2")

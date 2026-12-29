@@ -1,7 +1,7 @@
 # Code of conduct
 
-Everyone taking part in Mue, in issues, pull requests, discussions and anywhere else that speaks for it, gets the same
-respect, whatever their background, identity, age, abilities, experience or opinions about tools.
+Everyone taking part in Mue, in issues, discussions and anywhere else that speaks for it, gets the same respect,
+whatever their background, identity, age, abilities, experience or opinions about tools.
 
 ## What we expect
 

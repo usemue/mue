@@ -41,7 +41,9 @@ Turn the task into something you can check, then loop until it holds.
 ## The repository
 
 - `git remote -v` says which GitHub repository this checkout is of. Use `gh` for its pull requests and issues.
-- Work on a branch and open a draft pull request against `main`. Never push to `main` or force-push.
+- The public repository, `usemue/mue`, takes no pull requests. If this checkout is of it, never open one: say what is
+  needed [in words](CONTRIBUTING.md) instead.
+- Anywhere else, work on a branch and open a draft pull request against `main`. Never push to `main` or force-push.
 - `mue` is Mue's own CLI: `mue help` lists its verbs, and [the skill](apps/mue/skill/SKILL.md) explains how to work with
   it. An agent working a Mue thread reads and answers it there.
 
@@ -72,7 +74,7 @@ bun run check                        # at the root: both apps, then every other 
 - Mue provides mechanisms, channels provide policy: keep workflow rules of one team or company out of the server.
 - Read the [decision records](apps/mue/docs/adr) for the area you touch. A change that goes against one updates it or
   adds a new one.
-- [CONTRIBUTING.md](CONTRIBUTING.md) holds the rules for a change, the one on AI-assisted pull requests included.
+- What the web app can do, the `mue` CLI can do too, and the other way around.
 - Never edit a migration that is on `main`. Add the next number in `apps/mue/migrations`, and keep the previous release
   working on the new schema.
 - Write in Canadian English, in plain words. Commit no secrets, account IDs, live thread or member IDs, people's names

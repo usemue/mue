@@ -148,7 +148,7 @@ describe("configuration", () => {
     expect(refused(RUNNERS("  work: { capacity: 0, budget: { max: 9 } }\n"))).toContain("work.capacity is a whole number above 0, or unlimited");
     expect(refused(RUNNERS("  work: { budget: { max: 1.5 } }\n"))).toContain("work.budget.max is a whole number above 0, or unlimited");
     expect(refused(JOBS(`${FACTORY}, environment: big`))).toBe("");
-    expect(refused(JOBS("adapter: t3code, workspace: main, provider: claudeAgent, model: m, environment: big"))).toContain("environment names a cloud runner's (factory), so for adapter t3code leave it out");
+    expect(refused(JOBS("adapter: t3code, workspace: main, provider: claudeAgent, model: m, environment: big"))).toContain("environment names a cloud runner's (factory, devin), so for adapter t3code leave it out");
   });
 });
 

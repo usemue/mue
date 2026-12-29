@@ -19,11 +19,12 @@ import { putTranscript } from "../transcripts.ts";
 import * as w from "../work.ts";
 import { WRAPPER_GONE_MS } from "../wrapper-online.ts";
 import { CALL_MS, isVendor, unlessGone, VendorError, type Adapter, type Json, type MachineState, type Poll, type Ref, type RunnerRun } from "./adapter.ts";
-import { budgeted, budgetStop, tellBudgets, tellWork } from "./budgets.ts";
+import { budgeted, budgetStop, leadLeft, tellBudgets, tellWork } from "./budgets.ts";
+import { devin } from "./devin.ts";
 import { factory } from "./factory.ts";
 import { book, spentOn } from "./spend.ts";
 import { claimSpent, sessionBudget, takesNoWork, workingOn, workStop } from "./work.ts";
-import { amount, closeNotice, halted, runnerAdvert, runnerBlocked, runnerOk, runnerRow, runnerUnblocked, unitOf, vendorName, type RunnerRow } from "./state.ts";
+import { amount, closeNotice, halted, KEY_VAR, runnerAdvert, runnerBlocked, runnerOk, runnerRow, runnerUnblocked, sessionKeys, unitOf, vendorName, type RunnerRow } from "./state.ts";
 
 /** How often the loop looks. */
 const TICK_MS = 3_000;
@@ -53,6 +54,12 @@ const FAILURES = 2;
 const LEASE_MS = 90_000;
 /** What must be left of it to ask a vendor for something new: starting a session, the longest, is two calls. */
 const LEASE_LEFT_MS = 2 * CALL_MS;
+/**
+ * How many times a claim's budget the vendor's own limit on a work session is, where it has one. That limit counts all of the
+ * session and cannot be raised, and a thread comes back to its session after a question. Mue stops each claim at its budget;
+ * this is for when Mue does not look.
+ */
+const CLAIMS_IN_LIMIT = 3;
 
 export interface SessionRow {
   id: string;
@@ -77,11 +84,14 @@ export interface SessionRow {
   warned: boolean;
   notice_id: string | null;
   summed: boolean;
+  /** The most the vendor lets the session spend in all, as it was started. */
+  vendor_limit: string | null;
 }
 
 export type MakeAdapter = (r: Runner, key: string) => Adapter;
 export const adapterFor: MakeAdapter = (r, key) => {
   if (r.adapter === "factory") return factory({ key, base_url: r.base_url });
+  if (r.adapter === "devin") return devin({ key, base_url: r.base_url });
   throw new Error(`no adapter for ${r.adapter}`);
 };
 
@@ -99,9 +109,13 @@ const opening = (kind: SessionRow["kind"], claimId: string) => `[Mue ${kind === 
  */
 const wakeLine = (server: string, claimId: string, code: string) => `${opening("lead", claimId)} Before any other \`mue\` command, run \`MUE_SERVER=${server} mue redeem ${claimId}.${code}\`: it sets \`mue\` up for this wake and prints where your lead guide is.`;
 
+/** For a computer that was made from nothing of ours, and whose agent has the access to install it (`installs`). */
+const installLine = (server: string) => `If \`mue\` is not installed here, install it first: \`curl -fsSL ${server}/cli/install.sh | sh; export PATH="$HOME/.local/bin:$PATH"\`.`;
+
 /** What a new session is told before its prompt. */
-export const preamble = (server: string, handle: string, threadId: string, claimId: string, code: string): string => [
+export const preamble = (server: string, handle: string, threadId: string, claimId: string, code: string, installs = false): string => [
   wakeLine(server, claimId, code),
+  ...(installs ? [installLine(server)] : []),
   "",
   `You are @${handle}, a Mue project lead, on a computer of your own in the cloud.`,
   `- Talk by replying here. Mue posts each reply you write in your lead thread (${threadId}) as @${handle}, so never post there with \`mue\`: it would arrive twice. Where the text below or your lead guide says to post in your lead thread, reply here.`,
@@ -118,8 +132,9 @@ const SKILL = "~/.config/mue/wake/skills/mue/SKILL.md";
 const claimLine = (server: string, claimId: string, code: string) => `${opening("work", claimId)} Before any other \`mue\` command, run \`MUE_SERVER=${server} mue redeem ${claimId}.${code}\`: it sets \`mue\` up for this claim. Your Mue skill is then in ${SKILL}.`;
 
 /** What a session is told before a work claim's prompt; `again`: it goes on where that thread's last claim stopped. */
-export const workPreamble = (server: string, handle: string, threadId: string, claimId: string, code: string, again: boolean): string => [
+export const workPreamble = (server: string, handle: string, threadId: string, claimId: string, code: string, again: boolean, installs = false): string => [
   claimLine(server, claimId, code),
+  ...(installs ? [installLine(server)] : []),
   "",
   ...(again ? ["Your earlier claim on this Mue thread has ended and the thread is back with you, in this same conversation. This is a new claim: run the line above, then what follows.", ""] : [
     `You are @${handle}, and you work Mue thread ${threadId} on a computer in the cloud that is this thread's alone.`,
@@ -469,12 +484,15 @@ export class RunnerLoop {
   private async take(snap: Snapshot, r: Runner, h: { id: string; member_id: string }, o: w.Offer): Promise<void> {
     const { ctx } = this;
     if ("runner" in o.run) return;
-    const environment = o.run.environment === undefined ? undefined : r.environments[o.run.environment];
-    const run: RunnerRun = { model: o.run.model, effort: o.run.effort, runtime_mode: o.run.runtime_mode ?? r.runtime_mode, ...(environment !== undefined ? { environment } : {}) };
+    // Where the vendor has no computers for Mue to make, the runner's own environment goes with the session too.
+    const environment = o.run.environment !== undefined ? r.environments[o.run.environment] : r.adapter === "devin" ? r.environment || undefined : undefined;
+    const { model, options } = o.run, mode = options?.["devin_mode"] ?? r.runs.find((x) => x.model === model)?.modes?.[0];
+    const run: RunnerRun = { model, effort: o.run.effort, runtime_mode: o.run.runtime_mode ?? r.runtime_mode, ...(environment !== undefined ? { environment } : {}), ...(mode !== undefined ? { mode: String(mode) } : {}) };
     const kind = o.lead ? "lead" as const : "work" as const, untrusted = o.thread.trust === "untrusted";
     const handle = snap.members.get(h.member_id)?.handle ?? h.member_id;
     const code = randomToken(16);
-    const full = `${(kind === "lead" ? preamble : workPreamble)(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, false)}\n${o.prompt}${filesNote(o.files, untrusted)}`;
+    const installs = r.adapter === "devin";
+    const full = `${kind === "lead" ? preamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, installs) : workPreamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, false, installs)}\n${o.prompt}${filesNote(o.files, untrusted)}`;
     const next = (text: string, files: FileMeta[] | undefined) => (kind === "lead" ? `${wakeLine(ctx.publicUrl, o.claim_id, code)}\n\n${text}${filesNote(files)}`
       : `${workPreamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, true)}\n${text}${filesNote(files, untrusted)}`);
     await tx(ctx.sql, async (t) => {
@@ -482,7 +500,7 @@ export class RunnerLoop {
       const [row] = await t<SessionRow[]>`select * from runner_sessions where thread_id = ${o.thread.id} and ended_at is null for update`;
       if (row) await closeNotice(t, row.notice_id);
       // A message that never left is on the thread, and so in what the next claim is told.
-      const goesOn = row && row.runner === r.name && row.ref && (!row.pending || (kind === "work" && !row.pending.tried)) && o.continuation?.after === row.wake_claim_id && canonical(row.run) === canonical(run);
+      const goesOn = row && row.runner === r.name && row.ref && await this.fits(t, snap, r, row) && (!row.pending || (kind === "work" && !row.pending.tried)) && o.continuation?.after === row.wake_claim_id && canonical(row.run) === canonical(run);
       if (goesOn) {
         const news = row.step === (o.step ?? null) ? next(o.continuation!.prompt, o.continuation!.files) : full;
         await t`update runner_sessions set pending = ${t.json({ mark: o.claim_id, text: news, full } as never)}, step = ${o.step ?? null}, wake_claim_id = ${o.claim_id}, turn_at = now(), stepped_at = now(),
@@ -551,6 +569,12 @@ export class RunnerLoop {
       if (poll.declined?.length) {
         if (row.declines > DECLINES) await this.fail(hostId, c, `it kept asking for more access than its runner gives (runtime_mode ${row.run.runtime_mode}). The last time: ${whatOf(poll.declined)}`);
         return;
+      }
+      if (poll.run === "failed") {
+        if (poll.spent_out) await runnerBlocked(ctx, r, "no_credits", poll.detail ?? null);
+        // What it says it spent only now may be past its budget: then it is not begun again.
+        const past = await this.stopOf(snap, row);
+        if (past) return await over(past, row);
       }
       if (poll.run === "failed") return await this.fail(hostId, c, poll.detail ?? `${vendorName(r.adapter)} ended the session`);
       if (work) {
@@ -632,8 +656,16 @@ export class RunnerLoop {
       if (!(await this.goesOn(row))) return null;
       this.surelyHeld();
       if (!p.tried) await sql`update runner_sessions set pending = pending || '{"tried": true}', machine_id = ${machine} where id = ${row.id}`;
+      // A key and a limit of the session's own, each start's anew: one that was made and never heard of has a key that opens nothing.
+      let own: { secrets: Record<string, string>; limit: number | null } | null = null;
+      if (!row.ref && sessionKeys(r)) {
+        const key = randomToken(), left = await this.limitOf(sql, await active(this.ctx), r, row, CLAIMS_IN_LIMIT);
+        const limit = left === null ? null : Math.max(Math.ceil(left), 1);
+        await sql`update runner_sessions set key_hash = ${sha256(key)}, vendor_limit = ${limit} where id = ${row.id}`;
+        own = { secrets: { [KEY_VAR]: key }, limit };
+      }
       try {
-        s = row.ref ? { ref: row.ref, state: await a.send({ ref: row.ref, state: row.state }, p.text) } : await a.start({ run: row.run, machine, text: p.text, mark: p.mark, still: () => this.goesOn(row) });
+        s = row.ref ? { ref: row.ref, state: await a.send({ ref: row.ref, state: row.state }, p.text) } : await a.start({ run: row.run, machine, text: p.text, mark: p.mark, still: () => this.goesOn(row), ...own });
         if (!s) return null;
       } catch (e) {
         if (row.ref && isVendor(e, "gone")) return this.anew(row);
@@ -710,11 +742,25 @@ export class RunnerLoop {
     }
   }
 
+  /** What a session may spend from here on, or null: no limit. What is left of its runner's month, and of its lead's, or of `claims` times its claim's budget. */
+  private async limitOf(q: Tx | Ctx["sql"], snap: Snapshot, r: Runner, row: Pick<SessionRow, "kind" | "thread_id">, claims: number): Promise<number | null> {
+    const own = row.kind === "lead" ? await leadLeft(q, snap, row.thread_id) : ((await sessionBudget(q, snap, r, row.thread_id))?.max ?? Infinity) * claims;
+    const left = Math.min(own, r.max_budget === null ? Infinity : r.max_budget - (await spentOn(q, r.name)));
+    return left === Infinity ? null : left;
+  }
+
+  /** Whether a session's vendor would still let it spend what its next wake or claim may; one started without a limit does. */
+  private async fits(q: Tx, snap: Snapshot, r: Runner, row: SessionRow): Promise<boolean> {
+    if (row.vendor_limit === null) return true;
+    const next = await this.limitOf(q, snap, r, row, 1);
+    return next !== null && Number(row.vendor_limit) - Number(row.spend ?? 0) >= next - 1e-6;
+  }
+
   /** Its session is gone: the next one gets the whole prompt. In the middle of a turn there is none to give, and the wake fails. */
   private async anew(row: SessionRow): Promise<null> {
     const full = row.pending?.full;
     if (!full) throw new VendorError("gone", "its session went away in the middle of a turn");
-    await this.ctx.sql`update runner_sessions set ref = null, state = '{}', machine_id = null, spend = null, unshown_at = null, wake_spend = 0, model_noted = false,
+    await this.ctx.sql`update runner_sessions set ref = null, state = '{}', machine_id = null, key_hash = null, vendor_limit = null, spend = null, unshown_at = null, wake_spend = 0, model_noted = false,
                          pending = ${this.ctx.sql.json({ mark: row.pending!.mark, text: full, full } as never)} where id = ${row.id} and pending->>'mark' = ${row.pending!.mark}`;
     return null;
   }
@@ -836,7 +882,8 @@ export class RunnerLoop {
   /** What the wake did and spent, in its run's summary. */
   private async summarize(hostId: string, c: Pick<w.ClaimRow, "id" | "started_at" | "created_at">, row: SessionRow, unit: string): Promise<void> {
     const [n] = await this.ctx.sql<{ n: number }[]>`select count(*)::int n from messages where claim_id = ${c.id}`;
-    const spent = row.spend === null ? "" : `; it spent ${Number(row.spend) - Number(row.wake_spend)} ${unit} (${Number(row.spend)} in the session)`;
+    const n3 = (x: number) => +x.toFixed(3);
+    const spent = row.spend === null ? "" : `; it spent ${n3(Number(row.spend) - Number(row.wake_spend))} ${unit} (${n3(Number(row.spend))} in the session)`;
     await putTranscript(this.ctx, hostId, c.id, {
       level: "none", summary: `On runner ${row.runner}: ${n?.n ?? 0} ${n?.n === 1 ? "reply" : "replies"}${spent}.`,
       provider: row.runner, model: row.run.model, duration_s: Math.round((Date.now() - (c.started_at ?? c.created_at).getTime()) / 1000),

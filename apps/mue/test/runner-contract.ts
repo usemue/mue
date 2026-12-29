@@ -1,10 +1,11 @@
 // What the loop relies on from every adapter this server drives (ADR 0028). An adapter's test gives a `Rig`: the adapter on a
 // fake of its vendor, and what the fake's agent does.
 import { afterAll, describe, expect, test } from "bun:test";
-import type { Adapter, Poll, Session } from "../src/server/runners/adapter.ts";
+import type { Adapter, Poll, RunnerRun, Session } from "../src/server/runners/adapter.ts";
 
 export interface Rig {
   adapter: Adapter;
+  run: RunnerRun;
   /** The same, with a key the vendor does not know. */
   refused: Adapter;
   /** The agent in this session says something, asks leave for a command, or ends its turn. */
@@ -18,10 +19,8 @@ export interface Rig {
   close(): void;
 }
 
-const run = { model: "gemini-4-neon", effort: "medium", runtime_mode: "auto" };
-
 export function adapterContract(name: string, rig: Rig): void {
-  const a = rig.adapter;
+  const a = rig.adapter, run = rig.run;
   const problem = (p: Promise<unknown>) => p.then(() => "none", (e: { problem?: string }) => e.problem ?? String(e));
   let machine: string | null = null;
   let s: Session;
@@ -43,7 +42,7 @@ export function adapterContract(name: string, rig: Rig): void {
       await a.check();
       const e = await rig.refused.check().catch((x: Error & { problem?: string }) => x);
       expect(e).toMatchObject({ problem: "refused" });
-      expect((e as Error).message).not.toContain("fk-bad");
+      expect((e as Error).message).not.toMatch(/fk-bad|cog_bad/);
     });
 
     test("a computer is made under our name and found by it", async () => {

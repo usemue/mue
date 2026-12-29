@@ -48,6 +48,13 @@ export async function budgetStop(q: Sql | Tx, snap: Snapshot, runner: string, th
   return b && (await spentBy(q, snap, threadId, p.lead_id!)) >= b.budget.max ? { reason: "budget_spent", why: "its budget for this month is spent" } : null;
 }
 
+/** What the lead of this thread has left of its budget this month; Infinity when it has none. */
+export async function leadLeft(q: Sql | Tx, snap: Snapshot, threadId: string): Promise<number> {
+  const [p] = await q<LeadRow[]>`${leadRows(q)} where t.id = ${threadId}`;
+  const b = p && budgetOf(snap, p);
+  return b ? b.budget.max - (await spentBy(q, snap, threadId, p.lead_id!)) : Infinity;
+}
+
 type Told = LeadRow & { spent: number; /** False for all but the newest conversation of a hosted assistant, whose budget they share: what it is told, it is told there. */ tells: boolean | null; level: "warned" | "spent" | null; notice_id: string | null; old: boolean; open_for: string | null };
 /** Every lead thread that spent something this month, or that something was told of. */
 function toldRows(q: Sql | Tx, snap: Snapshot) {

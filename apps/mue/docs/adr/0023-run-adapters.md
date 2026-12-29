@@ -20,7 +20,7 @@ run: { adapter: t3code, workspace: monorepo, provider: claudeAgent, model: claud
 ```
 
 - `adapter` is `t3code`, `claude-code`, `antigravity`, `factory` or `devin`. It is required, with no default. `t3code`
-  and, for project leads, `factory` ([ADR 0028](0028-server-run-adapters.md)) are built; the others are refused ("devin is not available on this server yet (available: t3code, factory)").
+  and, on a cloud account, `factory` and `devin` ([ADR 0028](0028-server-run-adapters.md)) are built; the others are refused ("antigravity is not available on this server yet (available: t3code, factory)").
 - `provider` stays at the top level. `t3code` requires it. An adapter with a single provider leaves it out, and the
   compiler fills in `default`.
 - `options` is a map decoded by the adapter's own schema, so an unknown option is refused. T3 Code's are its models' own

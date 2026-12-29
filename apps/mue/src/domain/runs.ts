@@ -10,9 +10,15 @@ interface AdapterDef {
   home: "wrapper" | "server" | null;
   /** `named`: the run says which of its providers; `single`: it has one, which the run leaves out and the key calls `default`. */
   provider: "named" | "single";
+  /** Its only model, where its vendor has none to choose. */
+  model?: string;
   /** `process.run.options`, decoded by the adapter's own schema. */
   options: S.Codec<RunOptions, unknown>;
 }
+
+/** Devin (ADR 0028) has no models and no efforts: a run says `model: devin`, and which of these modes as `options.devin_mode`. */
+export const DEVIN_MODEL = "devin";
+export const DEVIN_MODES = ["normal", "fast", "fusion", "lite", "ultra", "fast-ultra", "swe-2-medium", "swe-2-high", "swe-2-max"] as const;
 
 /** An adapter that takes no options. */
 const NO_OPTIONS = S.Record(S.String, S.Never.annotate({ message: "not an option of this adapter" }));
@@ -26,12 +32,15 @@ const MODEL_OPTIONS = S.Record(S.String, S.Union([S.String, S.Number, S.Boolean]
   return !bad || (bad[0].trim() ? `${bad[0]} has no value` : "an option needs a name");
 }));
 
+/** What Devin takes; which of the modes its runner offers is `modes` in `ops/runners.yaml`. */
+const DEVIN_OPTIONS = S.Struct({ devin_mode: S.optionalKey(S.Literals(DEVIN_MODES)) });
+
 const ADAPTERS: Record<AdapterKind, AdapterDef> = {
   t3code: { home: "wrapper", provider: "named", options: MODEL_OPTIONS },
   "claude-code": { home: null, provider: "single", options: NO_OPTIONS },
   antigravity: { home: null, provider: "single", options: NO_OPTIONS },
   factory: { home: "server", provider: "single", options: NO_OPTIONS },
-  devin: { home: null, provider: "single", options: NO_OPTIONS },
+  devin: { home: "server", provider: "single", model: DEVIN_MODEL, options: DEVIN_OPTIONS },
 };
 
 const homed = (...homes: AdapterDef["home"][]) => (Object.keys(ADAPTERS) as AdapterKind[]).filter((k) => homes.includes(ADAPTERS[k].home));
@@ -76,6 +85,8 @@ export function readRun(spec: RunSpec, at = "process.run"): { run: Run; problems
   if (!def.home) problems.push(`${at}.adapter: ${adapter} is not available on this server yet (available: ${BUILT_ADAPTERS.join(", ")})`);
   if (def.provider === "named" && spec.provider === undefined) problems.push(`${at}.provider is required for adapter ${adapter}`);
   if (def.provider === "single" && spec.provider !== undefined) problems.push(`${at}.provider: adapter ${adapter} has a single provider, so leave it out`);
+  if (def.model !== undefined && spec.model !== def.model) problems.push(`${at}.model: adapter ${adapter} has no models to choose from, so write model: ${def.model}`);
+  if (def.model !== undefined && (spec.effort ?? "default") !== "default") problems.push(`${at}.effort: adapter ${adapter} has none, so leave it out`);
   if (spec.adapter !== undefined) {
     for (const k of ["provider", "model", "workspace"] as const) {
       if (spec[k] === "any") problems.push(`${at}.${k}: name one; 'any' is not a ${k}`);

@@ -464,10 +464,11 @@ export const RunnersFile = S.Record(Str, S.Struct({
   base_url: opt(Str),
   /** The agents whose leads it runs, and with `work` their work, by handle. */
   agents: StrList,
-  runs: S.Array(S.Struct({ model: Str, efforts: opt(StrList) })),
+  /** `modes`: Devin's alone, the ones a run may name as `options.devin_mode`; the first is what one that names none gets (`fusion` when absent). */
+  runs: S.Array(S.Struct({ model: Str, efforts: opt(StrList), modes: opt(StrList) })),
   workspaces: StrList,
-  /** The vendor's environments, by the name Mue calls each. */
-  environments: S.Record(Str, Str),
+  /** The vendor's environments, by the name Mue calls each; Devin's, which may be left out, are the repositories a session opens (`owner/name`). */
+  environments: opt(S.Record(Str, Str)),
   /** Which of them a computer is made from when the channel's `run.environment` names none: needed only when there are several. */
   environment: opt(Str),
   /** The most access an agent gets there (a T3 runtime mode): one that asks for more does not start. */

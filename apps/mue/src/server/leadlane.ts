@@ -23,6 +23,7 @@ import { heldProviders, hostRefOf, OFFER, offeredOptions, openChannels, type Adv
 import { budgetsNow } from "./runners/budgets.ts";
 import { spentBy } from "./runners/spend.ts";
 import { amount, awakeOn, blockedText, reachability, runnerRow } from "./runners/state.ts";
+import { accessRefused } from "./runners/work.ts";
 import { wrapperOffline, type WrapperRow } from "./wrapper-online.ts";
 
 /**
@@ -340,9 +341,10 @@ async function runnerRefuses(t: Tx, snap: Snapshot, { lead_id: agentId, lead_thr
   const handle = snap.members.get(agentId)?.handle ?? agentId;
   if (ch.sensitive || await sensitiveLead(t, snap, agentId)) return { code: "runner_sensitive", text: `@${handle} leads in a sensitive channel, and nothing from one is sent to a cloud account, so runner ${h.runner} does not run its leads.` };
   const r = snap.runners.get(h.runner);
-  if (r && run.environment !== undefined && !Object.hasOwn(r.environments, run.environment)) return { code: "environment_not_offered", text: `#${ch.path} asks for environment ${run.environment}, and runner ${h.runner} has ${Object.keys(r.environments).join(", ")}, so @${handle} does not start.` };
+  if (r && run.environment !== undefined && !Object.hasOwn(r.environments, run.environment)) return { code: "environment_not_offered", text: `#${ch.path} asks for environment ${run.environment}, and runner ${h.runner} has ${Object.keys(r.environments).join(", ") || "none"}, so @${handle} does not start.` };
   // A person's own agent runs at the runner's ceiling instead, as it does at its machine's.
   if (run.layer !== "own_agent" && runtimeAboveCap(run.runtime_mode, h.adverts.runtime_mode)) return { code: "runner_access", text: `#${ch.path} asks for runtime_mode ${run.runtime_mode}, and runner ${h.runner} gives at most ${h.adverts.runtime_mode}, so @${handle} does not start.` };
+  if (r && accessRefused(r, run.runtime_mode)) return { code: "runner_access", text: `#${ch.path} asks for runtime_mode ${run.runtime_mode}, and runner ${h.runner} gives every session ${r.runtime_mode}, so @${handle} does not start.` };
   const spent = run.budget ? await spentBy(t, snap, threadId, agentId) : 0;
   if (run.budget && spent >= run.budget.max) return { code: "budget_spent", text: `@${handle} has used its budget for this month: ${amount(spent, run.budget.max, run.adapter)}. Your messages wait until next month (UTC), or until ${run.layer === "own_agent" ? "an administrator gives each person more (own_agents.hosted)" : `#${ch.path} gives it more (process.run.budget)`}.` };
   return null;
@@ -401,6 +403,8 @@ async function runnerProblem(t: Tx, snap: Snapshot, adm: Admission, p: { lead_id
   const advert = h.adverts as Advert;
   if (h.disabled_at) return { code: "lead_suspended", text: `@${handle} is suspended, so it cannot lead.` };
   if (!runKeysFor(advert).includes(run.key)) return { code: "run_not_offered", text: `Runner ${h.runner} does not offer ${run.key}, which this lead runs with. It offers ${runKeysFor(advert).join(", ")}.` };
+  const options = optionProblem(advert, run.key, run.options);
+  if (options) return { code: "option_not_offered", text: `Runner ${h.runner} does not offer the options #${adm.ch.path} runs this lead with: ${options}.` };
   if (!advert.workspaces.includes(run.workspace)) return { code: "workspace_not_offered", text: `Runner ${h.runner} has no workspace ${run.workspace}, which this lead runs in. It has ${advert.workspaces.join(", ")}.` };
   const refuses = await runnerRefuses(t, snap, p, adm.ch, run, h);
   if (refuses) return refuses;

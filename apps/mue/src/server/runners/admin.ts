@@ -4,7 +4,7 @@ import { adminActor, adminInOwnSession, refuse, type Actor } from "../../domain/
 import { runnerOf, type Files, type Runner, type Snapshot } from "../../domain/config.ts";
 import { newId, randomToken, sha256 } from "../../domain/ids.ts";
 import { conflict, forbidden, notFound, Problem } from "../../domain/problem.ts";
-import { droppedBudgets, droppedHosting, droppedRunners, droppedWork } from "../../domain/run-adapters.ts";
+import { droppedBudgets, droppedDevin, droppedHosting, droppedRunners, droppedWork } from "../../domain/run-adapters.ts";
 import { PASS_DEVICE } from "../auth.ts";
 import { active, pinnedFor, rewriteRevisions } from "../config.ts";
 import { workspace } from "../content.ts";
@@ -15,10 +15,11 @@ import { forgetHosting, hostedList } from "../hosting.ts";
 import { leadAdmits, leadSkill, sensitiveLead } from "../leadlane.ts";
 import { serverSecret } from "../secrets.ts";
 import { getClaim, pinRefused, pruneWrapper, stopRun } from "../work.ts";
-import { unlessGone, type Adapter } from "./adapter.ts";
+import { unlessGone, type Ref } from "./adapter.ts";
+import { adapterFor, type MakeAdapter } from "./loop.ts";
 import { spentOn } from "./spend.ts";
 import { takesNoWork, workingOn } from "./work.ts";
-import { amount, awakeOn, blockedText, closeNotice, reachability, runnerAdvert, runnerRow, unitOf, vendorName, type RunnerRow } from "./state.ts";
+import { amount, awakeOn, blockedText, closeNotice, KEY_VAR, reachability, runnerAdvert, runnerRow, sessionKeys, unitOf, vendorName, type RunnerRow } from "./state.ts";
 
 /** Every configured runner for Operations: how it is, whom it runs, and its key. Administrators. */
 export async function listRunners(ctx: Ctx, actor: Actor) {
@@ -48,7 +49,7 @@ export async function listRunners(ctx: Ctx, actor: Actor) {
       state: row?.stopped_at ? "stopped" as const : row?.blocked ? "blocked" as const : reachability(seen, { row, machine: null }) === "online" ? "working" as const : row?.ok_at ? "offline" as const : "starting" as const,
       why: row?.stopped_at ? null : b && `${b.why.charAt(0).toUpperCase()}${b.why.slice(1)}. ${b.fix}`,
       error: row?.error ?? null, ok_at: row?.ok_at ?? null, stopped: row?.stopped_at ? { at: row.stopped_at, by: handle(row.stopped_by) } : null,
-      ...n!, awake: await awakeOn(sql, r.name), work: r.work ? { ...r.work, running: await workingOn(sql, r.name) } : null, environments: Object.keys(r.environments), spent: `${amount(spent, r.max_budget, r.adapter)} this month`, spend: { spent, max: r.max_budget, unit: unitOf(r.adapter) }, computers, key: key ? { created_at: key.created_at, created_by: handle(key.created_by), last_used_at: key.last_used_at } : null, can: { switch: true, key: own },
+      ...n!, awake: await awakeOn(sql, r.name), work: r.work ? { ...r.work, running: await workingOn(sql, r.name) } : null, environments: Object.keys(r.environments), spent: `${amount(spent, r.max_budget, r.adapter)} this month`, spend: { spent, max: r.max_budget, unit: unitOf(r.adapter) }, computers, key: key ? { created_at: key.created_at, created_by: handle(key.created_by), last_used_at: key.last_used_at } : null, session_keys: sessionKeys(r), can: { switch: true, key: own && !sessionKeys(r) },
     });
   }
   // Computers of a runner taken out of the configuration: Mue has no key to delete them with.
@@ -83,9 +84,6 @@ export async function switchRunner(ctx: Ctx, actor: Actor, name: string, stop: b
 const endPasses = (t: Tx, runner: string) => t`
   update sessions s set revoked_at = now() from claims c join hosts h on h.id = c.host_id where s.claim_id = c.id and h.runner = ${runner} and s.device = ${PASS_DEVICE} and s.revoked_at is null`;
 
-/** What a person pastes into the vendor's secrets under this name, for the agents' computers. */
-export const KEY_VAR = "MUE_RUNNER_KEY";
-
 /** A new key for a runner, shown this once; the one before it stops at once. From an administrator's own session: it is a credential. */
 export async function newRunnerKey(ctx: Ctx, actor: Actor, name: string) {
   const key = randomToken();
@@ -93,6 +91,7 @@ export async function newRunnerKey(ctx: Ctx, actor: Actor, name: string) {
     const snap = await active(ctx, t, true);
     if (!adminInOwnSession(snap, actor)) throw refuse(snap, actor, "admins make a runner's key, from their own session");
     const r = named(snap, name);
+    if (sessionKeys(r)) throw conflict("session_keys", `Mue gives each session of runner ${r.name} a key of its own, so there is none to make or paste`);
     await t`select pg_advisory_xact_lock(hashtext(${`mue:runner-key:${r.name}`}))`;
     await t`update runner_keys set revoked_at = now() where runner = ${r.name} and revoked_at is null`;
     await t`insert into runner_keys (id, runner, token_hash, created_by) values (${newId("rk")}, ${r.name}, ${sha256(key)}, ${actor.memberId})`;
@@ -135,13 +134,16 @@ export async function redeemWake(ctx: Ctx, claimId: string, key: string, code: s
   const out = await tx<Out>(ctx.sql, async (t) => {
     const snap = await active(ctx, t, true);
     const [k] = await t<{ id: string; runner: string }[]>`select id, runner from runner_keys where token_hash = ${sha256(key)} and revoked_at is null`;
-    const r = k && snap.runners.get(k.runner);
-    if (!r) throw new Problem(401, "unauthenticated", "This runner key is not valid");
+    // A session's own key: it is good for what that session does now, while it lasts.
+    const [s] = k ? [] : await t<{ runner: string; wake_claim_id: string }[]>`select runner, wake_claim_id from runner_sessions where key_hash = ${sha256(key)} and ended_at is null`;
+    const r = snap.runners.get((k ?? s)?.runner ?? "");
+    if (!r || sessionKeys(r) !== !!s) throw new Problem(401, "unauthenticated", "This runner key is not valid");
     const row = await runnerRow(t, r.name);
     if (row?.stopped_at) throw conflict("runner_stopped", `runner ${r.name} is stopped`, { try: "stop" });
     const [own] = await t<{ id: string }[]>`select c.id from claims c join hosts h on h.id = c.host_id where c.id = ${claimId} and h.runner = ${r.name} and c.kind in ('lead', 'agent') for update of c`;
     // One answer for a claim that is not there and one that is somebody else's.
-    if (!own) throw notFound("wake or claim on this runner");
+    if (!own || (s && s.wake_claim_id !== own.id)) throw notFound("wake or claim on this runner");
+    const whose = s ? `its Devin session's key` : `runner ${r.name}'s key`, renew = s ? "stop the runner" : "stop the runner and make a new key";
     const c = (await getClaim(t, claimId))!, work = c.kind === "agent";
     if (work) [what, its] = ["claim", "a claim"];
     const pinned = work ? await pinnedFor(ctx, snap, c.config_rev ?? snap.rev, t) : null;
@@ -154,13 +156,13 @@ export async function redeemWake(ctx: Ctx, claimId: string, key: string, code: s
     const [w] = await t<{ redeem_hash: string | null }[]>`select redeem_hash from claims where id = ${c.id}`;
     // Null: a wake that began before there were codes.
     if (w!.redeem_hash !== null && (code === null || sha256(code) !== w!.redeem_hash)) {
-      await tellOnce(t, "wake_wrong_code", c, `Somebody with runner ${r.name}'s key asked for the pass of ${its} of @${handle} (${c.id}) without the code from the message that started it, and was refused. It may be @${handle} itself, which left the code out. If it goes on, another agent of that account may be trying to act as @${handle}: stop the runner and make a new key.`);
+      await tellOnce(t, "wake_wrong_code", c, `Somebody with ${whose} asked for the pass of ${its} of @${handle} (${c.id}) without the code from the message that started it, and was refused. It may be @${handle} itself, which left the code out. If it goes on, somebody else at that account may be trying to act as @${handle}: ${renew}.`);
       return { wrong: c.id };
     }
     const once = await t`update claims set redeemed_at = now() where id = ${c.id} and redeemed_at is null returning 1`;
-    await t`update runner_keys set last_used_at = now() where id = ${k.id}`;
+    if (k) await t`update runner_keys set last_used_at = now() where id = ${k.id}`;
     if (!once.length) {
-      await tellOnce(t, "wake_redeemed_twice", c, `Somebody with runner ${r.name}'s key asked a second time for the pass of ${its} of @${handle} (${c.id}), and was refused. It may be @${handle} itself, trying again after an answer that never reached it. If it goes on, stop the runner and make a new key.`);
+      await tellOnce(t, "wake_redeemed_twice", c, `Somebody with ${whose} asked a second time for the pass of ${its} of @${handle} (${c.id}), and was refused. It may be @${handle} itself, trying again after an answer that never reached it. If it goes on, ${renew}.`);
       return { again: c.id };
     }
     const token = randomToken();
@@ -182,15 +184,10 @@ export async function redeemWake(ctx: Ctx, claimId: string, key: string, code: s
  * a thread is pinned to. So the runners' wakes, passes, keys and rows go, and the configuration comes out of every stored
  * revision in place (`droppedRunners`). Computers are deleted where the vendor can be reached; `left` names the others.
  */
-export async function dropRunners(ctx: Ctx, adapterOf: (r: Runner, key: string) => Adapter): Promise<{ revisions: number; left: string[] }> {
+export async function dropRunners(ctx: Ctx, adapterOf: MakeAdapter = adapterFor): Promise<{ revisions: number; left: string[] }> {
   const snap = await active(ctx);
-  const repo = await workspace(ctx);
-  const named: string[] = [];
-  for (const { slug } of await ctx.sql<{ slug: string }[]>`select slug from projects where repo = 'workspace' order by slug`) {
-    if (/\badapter:\s*["']?factory\b/.test((await repo.read(`projects/${slug}/project.yaml`)) ?? "")) named.push(slug);
-  }
-  if (named.length) throw forbidden(`these projects name a Factory run in project.yaml, which the older server refuses: ${named.join(", ")}. Take it out first (mue project-edit <slug> --no-lead-run, or its instances: block)`);
-  const left: string[] = [];
+  await noneNamed(ctx, "factory|devin", "a cloud run");
+  const left = await endDevin(ctx, adapterOf);
   for (const m of await ctx.sql<{ runner: string; name: string; machine_id: string | null }[]>`select runner, name, machine_id from runner_machines order by runner, name`) {
     const r = snap.runners.get(m.runner);
     const key = r ? await serverSecret(ctx, r.secret) : null;
@@ -213,7 +210,60 @@ export async function dropRunners(ctx: Ctx, adapterOf: (r: Runner, key: string) 
     await closeWorkNotices(t);
     await forgetHosting(t);
     for (const table of ["runner_keys", "runner_sessions", "runner_machines", "runner_spend", "runners"]) await t`delete from ${t(table)}`;
-    return { left, revisions: await rewriteRevisions(t, "ops/runners.yaml|factory", droppedRunners) };
+    return { left, revisions: await rewriteRevisions(t, "ops/runners.yaml|factory|devin", droppedRunners) };
+  });
+}
+
+/** Refuse while a project.yaml names a run on one of these adapters, which no rewrite of revisions reaches. */
+async function noneNamed(ctx: Ctx, adapters: string, what: string): Promise<void> {
+  const repo = await workspace(ctx), named: string[] = [], names = new RegExp(`\\badapter:\\s*["']?(${adapters})\\b`);
+  for (const { slug } of await ctx.sql<{ slug: string }[]>`select slug from projects where repo = 'workspace' order by slug`) {
+    if (names.test((await repo.read(`projects/${slug}/project.yaml`)) ?? "")) named.push(slug);
+  }
+  if (named.length) throw forbidden(`these projects name ${what} in project.yaml, which the older server refuses: ${named.join(", ")}. Take it out first (mue project-edit <slug> --no-lead-run, or its instances: block)`);
+}
+
+/**
+ * Take the Devin runners down, before any server from before them: their claims end, with the work back in the queue, their
+ * sessions are stopped where Devin can be reached, and their rows go. What they spent stays. Names the sessions left at Devin.
+ */
+async function endDevin(ctx: Ctx, adapterOf: MakeAdapter): Promise<string[]> {
+  const snap = await active(ctx), left: string[] = [];
+  const mine = [...snap.runners.values()].filter((r) => r.adapter === "devin");
+  for (const r of mine) {
+    const key = await serverSecret(ctx, r.secret), a = key ? adapterOf(r, key.trim()) : null;
+    for (const { ref } of await ctx.sql<{ ref: Ref }[]>`select ref from runner_sessions where runner = ${r.name} and ref is not null and (ended_at is null or end_reason = 'replaced') order by id`) {
+      try {
+        if (!a) throw new Error("no key");
+        await a.stop(ref);
+      } catch {
+        left.push(`${ref.url} (${r.name})`);
+      }
+    }
+  }
+  await tx(ctx.sql, async (t) => {
+    await t`select revision_id from config_active for update`;
+    const now = await active(ctx, t), names = mine.map((r) => r.name);
+    for (const h of await t<{ id: string }[]>`select id from hosts where runner = any(${names}) and pruned_at is null order by id`) await pruneWrapper(ctx, t, now, h.id, "runner_removed", null);
+    for (const name of names) await endPasses(t, name);
+    for (const s of await t<{ notice_id: string }[]>`select notice_id from runner_sessions where runner = any(${names}) and notice_id is not null`) await closeNotice(t, s.notice_id);
+    for (const r of await t<{ notice_id: string }[]>`select notice_id from runners where name = any(${names}) and notice_id is not null`) await closeNotice(t, r.notice_id);
+    await t`delete from runner_sessions where runner = any(${names})`;
+    await t`delete from runners where name = any(${names})`;
+  });
+  return left;
+}
+
+/**
+ * `mue-server admin drop-runners --devin`: before a server that runs Factory alone is put back. It refuses `adapter: devin`,
+ * also in a revision a thread is pinned to. Factory's runners go on.
+ */
+export async function dropDevin(ctx: Ctx, adapterOf: MakeAdapter = adapterFor): Promise<{ revisions: number; left: string[] }> {
+  await noneNamed(ctx, "devin", "a Devin run");
+  const left = await endDevin(ctx, adapterOf);
+  return tx(ctx.sql, async (t) => {
+    await t`select revision_id from config_active for update`;
+    return { left, revisions: await rewriteRevisions(t, "devin", droppedDevin) };
   });
 }
 
@@ -227,11 +277,12 @@ async function closeWorkNotices(t: Tx): Promise<void> {
   for (const s of await t<{ notice_id: string }[]>`select notice_id from runner_sessions where notice_id is not null`) await closeNotice(t, s.notice_id);
 }
 
-/** End the work under way on runners, its threads back in the queue: a server that runs leads there only would leave it claimed for ever. */
-async function endWork(ctx: Ctx): Promise<number> {
+/** End the work under way on runners, its threads back in the queue: a server that runs leads there only would leave it claimed for ever. The Devin runners came after work, so they go whole. */
+async function endWork(ctx: Ctx): Promise<{ ended: number; left: string[] }> {
+  await noneNamed(ctx, "devin", "a Devin run");
   const live = await ctx.sql<{ id: string }[]>`select c.id from claims c join hosts h on h.id = c.host_id where h.runner is not null and c.kind = 'agent' and c.status <> 'ended' order by c.id`;
   for (const c of live) await stopRun(ctx, c.id, "runner_removed", "its cloud runner takes no work any more", false);
-  return live.length;
+  return { ended: live.length, left: await endDevin(ctx, adapterFor) };
 }
 
 /**
@@ -239,12 +290,12 @@ async function endWork(ctx: Ctx): Promise<number> {
  * `work:` and `run.environment`, also in a revision a thread is pinned to. Leads go on; that server stops the sessions of work
  * and deletes their computers itself, since no project's lead has them.
  */
-export async function dropWork(ctx: Ctx): Promise<{ revisions: number; ended: number }> {
-  const ended = await endWork(ctx);
+export async function dropWork(ctx: Ctx): Promise<{ revisions: number; ended: number; left: string[] }> {
+  const done = await endWork(ctx);
   return tx(ctx.sql, async (t) => {
     await t`select revision_id from config_active for update`;
     await closeWorkNotices(t);
-    return { ended, revisions: await rewriteRevisions(t, "work|environment", droppedWork) };
+    return { ...done, revisions: await rewriteRevisions(t, "work|environment|devin", droppedWork) };
   });
 }
 
@@ -253,8 +304,8 @@ export async function dropWork(ctx: Ctx): Promise<{ revisions: number; ended: nu
  * refuses `max_budget`, `budget` and hosted assistants, also in a revision a thread is pinned to, so they come out of every stored one. It would
  * then run every lead without a limit, so each runner is stopped too, until a person starts it. Nothing else of them goes.
  */
-export async function dropBudgets(ctx: Ctx): Promise<{ revisions: number; stopped: string[] }> {
-  await endWork(ctx);
+export async function dropBudgets(ctx: Ctx): Promise<{ revisions: number; stopped: string[]; left: string[] }> {
+  const { left } = await endWork(ctx);
   return tx(ctx.sql, async (t) => {
     await t`select revision_id from config_active for update`;
     await closeBudgets(t);
@@ -264,7 +315,7 @@ export async function dropBudgets(ctx: Ctx): Promise<{ revisions: number; stoppe
     await t`update runners set blocked = null, error = null, notice_id = null where blocked in ('budget_spent', 'spend_hidden')`;
     const stopped = (await t<{ name: string }[]>`update runners set stopped_at = now(), stopped_by = null where stopped_at is null returning name`).map((r) => r.name).sort();
     for (const name of stopped) await endPasses(t, name);
-    return { stopped, revisions: await rewriteRevisions(t, "budget|hosted|capacity|work|environment", droppedBudgets) };
+    return { stopped, left, revisions: await rewriteRevisions(t, "budget|hosted|capacity|work|environment|devin", droppedBudgets) };
   });
 }
 
@@ -273,12 +324,12 @@ export async function dropBudgets(ctx: Ctx): Promise<{ revisions: number; stoppe
  * refuses `own_agents.hosted`, `policy: cloud` and `unlimited`, also in a revision a thread is pinned to. People's own agents
  * keep their conversations and wait for a machine; that server deletes their computers, since its runner has no agents.
  */
-export async function dropHostedAssistants(ctx: Ctx): Promise<{ revisions: number }> {
-  await endWork(ctx);
+export async function dropHostedAssistants(ctx: Ctx): Promise<{ revisions: number; left: string[] }> {
+  const { left } = await endWork(ctx);
   return tx(ctx.sql, async (t) => {
     await t`select revision_id from config_active for update`;
     await closeWorkNotices(t);
     await forgetHosting(t);
-    return { revisions: await rewriteRevisions(t, "hosted|unlimited|capacity|work|environment", droppedHosting) };
+    return { left, revisions: await rewriteRevisions(t, "hosted|unlimited|capacity|work|environment|devin", droppedHosting) };
   });
 }

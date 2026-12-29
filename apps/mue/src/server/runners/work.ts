@@ -11,6 +11,10 @@ import { runnerRow, amount, blockedText, halted, type Halted } from "./state.ts"
 /** Why this runner takes no work at all, or null. */
 export const takesNoWork = (r: Runner): string | null => (r.work ? null : `runner ${r.name} runs project leads only (work: in ops/runners.yaml)`);
 
+/** Why a run that asks for this access never goes to this runner, or null: a vendor without access levels would give it more. One that asks for more than the runner's is the caller's to see (`runtimeAboveCap`). */
+export const accessRefused = (r: Runner, asked: string | undefined): string | null =>
+  (r.adapter === "devin" && asked !== undefined && asked !== r.runtime_mode ? `it asks for runtime_mode ${asked}, and Devin gives every session ${r.runtime_mode}, so runner ${r.name} does not take it` : null);
+
 /** Why a step never goes to this runner, or null: `ch` its channel as it is now, `pch` as the thread is pinned to it. */
 export function stepRefused(r: Runner, ch: Channel, pch: Channel | undefined): string | null {
   if (ch.sensitive || pch?.sensitive) return `nothing of a sensitive channel is sent to a cloud account, so runner ${r.name} does not take it`;
@@ -18,8 +22,8 @@ export function stepRefused(r: Runner, ch: Channel, pch: Channel | undefined): s
   if (secrets.length) return `the step asks for secrets of Mue's (${secrets.join(", ")}), which are never sent to a cloud account, so runner ${r.name} does not take it`;
   // Another adapter's environment does not follow a thread here (`effectiveRun`).
   const env = pch?.run?.adapter === r.adapter ? pch.run.environment : undefined;
-  if (env !== undefined && !Object.hasOwn(r.environments, env)) return `runner ${r.name} has no environment ${env}; it has ${Object.keys(r.environments).join(", ")}`;
-  return null;
+  if (env !== undefined && !Object.hasOwn(r.environments, env)) return `runner ${r.name} has no environment ${env}; it has ${Object.keys(r.environments).join(", ") || "none"}`;
+  return accessRefused(r, pch?.run?.runtime_mode);
 }
 
 /**

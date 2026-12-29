@@ -1,4 +1,4 @@
-# Dependency updates. A pull request it opens is applied like any other: see CONTRIBUTING.md.
+# Dependency updates, for a repository that takes pull requests. The public one does not: see CONTRIBUTING.md.
 version: 2
 updates:
   - package-ecosystem: github-actions

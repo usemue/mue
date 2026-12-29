@@ -245,7 +245,7 @@ function Runners() {
                   )}</For>
                 </Show>
                 <Show when={r.computers.length}><span class="muted small session-detail">Computers: <For each={r.computers}>{(m: any, i) => <>{i() ? ", " : ""}<A href={`/t/${m.thread_id}`}>{m.name}</A> {COMPUTER_STATE[m.state] ?? m.state}</>}</For></span></Show>
-                <span class="muted small session-detail">{r.key ? `Key made ${agoText(r.key.created_at)} by @${r.key.created_by}, ${r.key.last_used_at ? `last used ${agoText(r.key.last_used_at)}` : "never used"}` :  r.work ? "No key yet, so what it runs cannot use Mue." : "No key yet, so its leads cannot use Mue."}</span>
+                <span class="muted small session-detail">{r.session_keys ? "Mue gives each session a key of its own, so there is none to paste." : r.key ? `Key made ${agoText(r.key.created_at)} by @${r.key.created_by}, ${r.key.last_used_at ? `last used ${agoText(r.key.last_used_at)}` : "never used"}` :  r.work ? "No key yet, so what it runs cannot use Mue." : "No key yet, so its leads cannot use Mue."}</span>
               </span>
               <span class="actions">
                 <Show when={r.can.key}><button class="btn ghost small" aria-label={`New key for ${r.name}`} onClick={() => newKey(r)}>New key</button></Show>

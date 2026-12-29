@@ -24,6 +24,7 @@ import { FakeFactory } from "./support/fake-factory.ts";
 const contractFake = new FakeFactory();
 const at = (id: string) => contractFake.sessions.get(id)!;
 adapterContract("factory", {
+  run: { model: "gemini-4-neon", effort: "medium", runtime_mode: "auto" },
   adapter: factory({ key: "fk-good", base_url: contractFake.url }), refused: factory({ key: "fk-bad", base_url: contractFake.url }),
   says: (id, text) => contractFake.say(at(id), text), asks: (id, c) => contractFake.askFor(at(id), c), ends: (id) => contractFake.finish(at(id)),
   heard: (id) => contractFake.heard(at(id)), pause: () => contractFake.pause(), close: () => contractFake.close(),
@@ -135,7 +136,7 @@ describe("configuration", () => {
   test("names an adapter this server runs, a secret, agents, one environment for leads and a ceiling", () => {
     const ok = RUNNERS();
     expect(refused(ok)).toBe("");
-    expect(refused(ok.replace("adapter: factory", "adapter: t3code"))).toContain("not one this server runs itself (factory)");
+    expect(refused(ok.replace("adapter: factory", "adapter: t3code"))).toContain("not one this server runs itself (factory, devin)");
     expect(refused(ok.replace("secret: factory-key", "secret: nope"))).toContain("unknown secret 'nope'");
     expect(refused(ok.replace("[sup, sal]", "[ada]"))).toContain("'ada' is not an agent");
     expect(refused(ok.replace("[sup, sal]", "[bo]"), { "people/members/bo.yaml": "id: mb_bo\nname: b\nkind: agent\nrole: member\nown_agent_of: bea\n" })).toContain("own agent");

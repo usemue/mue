@@ -1,6 +1,7 @@
-# 0028 · Server-run adapters: Factory leads and work
+# 0028 · Server-run adapters: leads and work on Factory and Devin
 
-Status: accepted (Unified agent runners, steps 9 and 10). What a later step adds is marked **later**.
+Status: accepted (Unified agent runners, steps 9 to 11). What is said of a vendor in general was written for Factory; "Devin" below says
+what differs there.
 
 ## Context
 
@@ -121,11 +122,11 @@ work the same key counts per claim ("Work").
   session is read when it is stopped and at each pass for a minute after (`runner_sessions.reread_until`), since a vendor may say
   only then what its last turn spent. The first answer after that minute is the last; without one it is asked for a day. What
   stays uncounted: what a vendor says later than that or never, which blocks nothing, and what it had not said yet of a session
-  whose thread is deleted, whose runner is taken out, or that a lead lost with its computer. No vendor so far
-  stops one for us, so a limit is passed by what is spent between two looks: some seconds, or up to 90 after a server restarts,
+  whose thread is deleted, whose runner is taken out, or that a lead lost with its computer. Factory
+  stops none for us, so a limit is passed by what is spent between two looks: some seconds, or up to 90 after a server restarts,
   until the old lease has run out.
-- *Whole numbers*, in what the vendor counts. So a vendor that takes a limit of its own (Devin's `max_acu_limit`) can be given
-  what is left of one, by a parameter of `start`.
+- *Whole numbers*, in what the vendor counts. So a vendor that takes a limit of its own (Devin's `max_acu_limit`) is given one, by a
+  parameter of `start` ("Devin").
 - *Judged at each pass*, on what is stored and the configuration as it is then. A new month or a raised limit lifts everything
   by itself, notices included. Past a limit a session is given nothing more: a turn that is over ends as any other, else it is stopped.
 - *`warn_at` tells the lead itself*, in a digest of its own that does not wait for `feed_every`: in the wake under way, or in a
@@ -173,6 +174,45 @@ never keep a lead waiting, and `budget.max` must be written, as a number or as `
   the queue again, it would begin again at nothing. A claim that took 4 hours waits in the same way.
 - *Its runner's `max_budget`, a stop, and `work:` taken out* put the thread back in the queue instead: nothing is wrong with it.
 
+**Devin** (step 11; decided 2026-12-28). The same loop, tables, budgets, swap and refusals. What differs:
+
+- *A session is a computer.* Each has one of its own, so `machines` is left out, and "a computer per thread" is a session per
+  thread, kept and ended by the same rules: until the thread is finished or nobody worked it for 7 days, a lead's until its
+  project is concluded. `environments` may be left out, and else names repositories (`owner/name`), sent as `repos`.
+- *No models, no efforts.* A run says `model: devin`, and `options.devin_mode` which mode. A runner's `modes` are what its runs may
+  name, the first being the default (`[fusion]`). A project's own `lead_run` takes no options, so it gets that default.
+- *No access levels* in its API, so a runner says `full-access` and nothing else. A step or lead that asks for less stays away, as
+  one that asks for more than a ceiling does: running it would give more than was asked. Where its safe mode waits for an
+  approval, nothing in the API answers it. Mue's next message says that it was declined.
+- *Each session has a key of its own.* Mue makes it, stores its hash (`runner_sessions.key_hash`) and gives it to the session as
+  a `session_secrets` entry named `MUE_RUNNER_KEY`. It swaps, with the code in the message, for what that session's wake or claim
+  gets now, and opens nothing for another session or after its own. The organization may be shared with people who have nothing to do with
+  Mue, and there one organization secret is in reach of all of their sessions, while the message with the code is there for
+  whoever may view sessions. Its reference does not say whether others see a session's secrets. If they do, this is as good as a shared key and no better.
+- *Devin's own limit is a backstop.* It covers all of a session, and no call to change it was found. A lead's session is started with what is left of the lead's
+  month, or of the runner's when that is less; a work session with 3 times its claim's budget, since a thread comes back to its session after a question. Mue
+  stops each claim at its budget as elsewhere; Devin's limit is for when Mue does not look. Before a session is gone on with, what is left of that limit is compared with what the next
+  wake or claim may spend: too little, and a new session gets the whole prompt. Files that work did not push are lost then.
+- *It installs `mue` itself*, told to by its first message: its set-up is its organization's, and not for Mue to change.
+- *People's own agents* do not run there for now.
+
+Measured on the live API on 2026-12-22, in a shared enterprise organization with a service user's key:
+
+- A first turn answered in about 6 s for 0.02 ACU (`fusion`) to 0.07 (`normal`), a later one in about 20 s for 0.06. So a new session is
+  cheap, unlike Factory's. Three wakes of a lead, a sleep included, cost 0.61 ACU.
+- An idle session sleeps after about 5 minutes (`suspended`, `inactivity`). A message alone wakes it, in about 12 s for 0.06 ACU, with its
+  context and its session secrets. Once the count rose by 0.17 as it fell asleep: that is counted for the next wake.
+- Messages come oldest first, and **the last page has no cursor**. So the last message read is kept beside the cursor, or each reply
+  would be told again at each poll.
+- **A session that is gone is `403`, like a bad key.** So the key is asked about (`/v3/self`, free), then the session. A key that may read
+  sessions and not write to them is told from both.
+- A session that was ended is `exit`, and answers a message or a stop with `400`: a stop has nothing to do then, and a message goes to a new session.
+- It writes lines on its way to an answer. In a lead's thread each is posted, once. A message in the middle of a turn interrupts it, in about 9 s.
+- The list of sessions is some seconds behind. A start whose answer was lost is looked for by its tag three times, 5 s apart, before another is made.
+
+Not checked live: `repos`, what `max_acu_limit` does when it is reached (`usage_limit_exceeded` is taken for that), the words for an account without credits, rate limits, and who sees a
+session's secrets.
+
 **Seen.** `claims.runtime_ref` gives "Open in Factory" on the project page, and a link on a thread's. Operations lists each runner with its state, the
 vendor's own words for administrators, its computers and its key. The summary of a wake that finished, or that a
 budget stopped, says what it spent.
@@ -183,6 +223,9 @@ budget stopped, says what it spent.
   droid of the organization. Used directly it is that agent for 90 days.
 - *The claim's token in the message*: a credential in a third party's transcript.
 - *Talk only*: a second way to act in Mue, for good.
+- *On Devin, one runner key as an organization secret*, as on Factory: in a shared organization every member's session can use it.
+- *On Devin, the claim's token itself as a session secret*: a token of Mue's kept at the vendor, and since a session's secrets are set only as it
+  starts, each claim would begin again at nothing.
 - *A bridge process per vendor*: another thing to run. The contract keeps it possible, as it does `transport: push`.
 
 ## Going back
@@ -202,8 +245,12 @@ A server that runs leads there and no work refuses `work:` and `run.environment`
 `drop-runners --work` ends those claims, their threads back in the queue, and takes both keys out of every stored revision. The
 others above do that too. A server from before run options (ADR 0023) is one of those: it needs `drop-run-options` as well.
 
+A server whose only cloud adapter is Factory refuses `adapter: devin`. `drop-runners --devin` ends what runs there, stops its sessions, and takes
+its runners out of every stored revision; a Devin run becomes one of Factory's of a model `devin`, which nobody offers, so what ran there waits. Factory's budgets
+and environments, which a shared base may hold, stay. The others above do that too.
+
 The migration only adds, but for `hosts_one_permanent`, which now leaves runners' rows out.
 
 ## Later
 
-- Devin.
+- People's own agents on Devin.

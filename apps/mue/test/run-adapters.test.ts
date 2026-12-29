@@ -47,9 +47,9 @@ describe("reading process.run", () => {
   });
 
   test("an adapter that is not built, any, a separator in the provider and unknown options are refused", () => {
-    expect(BUILT_ADAPTERS).toEqual(["t3code", "factory"]);
-    for (const adapter of ["claude-code", "antigravity", "devin"]) {
-      expect(problems({ adapter, provider: undefined })).toBe(`process.run.adapter: ${adapter} is not available on this server yet (available: t3code, factory)`);
+    expect(BUILT_ADAPTERS).toEqual(["t3code", "factory", "devin"]);
+    for (const adapter of ["claude-code", "antigravity"]) {
+      expect(problems({ adapter, provider: undefined })).toBe(`process.run.adapter: ${adapter} is not available on this server yet (available: t3code, factory, devin)`);
     }
     for (const k of ["provider", "model", "workspace"]) expect(problems({ [k]: "any" })).toBe(`process.run.${k}: name one; 'any' is not a ${k}`);
     expect(problems({ provider: "factory/default" })).toContain("may not hold '/' or ':'");
@@ -112,7 +112,8 @@ describe("a lead's whole run", () => {
     expect(readLeadRun({ adapter: "t3code", provider: "antigravity", model: "neon", workspace: "w" }, "lead_run").workspace).toBe("w");
     expect(bad({ provider: "antigravity", model: "neon" })).toContain("adapter");
     expect(bad({ adapter: "t3code", model: "neon" })).toBe("lead_run.provider is required for adapter t3code");
-    expect(bad({ adapter: "devin", model: "m" })).toContain("lead_run.adapter: devin is not available on this server yet");
+    expect(bad({ adapter: "antigravity", model: "m" })).toContain("lead_run.adapter: antigravity is not available on this server yet");
+    expect(bad({ adapter: "devin", model: "m" })).toContain("write model: devin");
     for (const k of ["provider", "model", "workspace"]) expect(bad({ adapter: "t3code", provider: "p", model: "m", [k]: "any" })).toBe(`lead_run.${k}: name one; 'any' is not a ${k}`);
     expect(bad({ adapter: "t3code", provider: "p", model: "m", worktree: true })).toContain("worktree");
     expect(bad("antigravity:neon")).toContain("lead_run");
@@ -165,7 +166,7 @@ describe("the compiler", () => {
   });
 
   test("an adapter that is not built is refused with its name, an unknown one by the schema", () => {
-    expect(fresh({ ...files, [CH]: shop("{ adapter: devin, workspace: monorepo, model: m }") }, files)).toContain("devin is not available on this server yet");
+    expect(fresh({ ...files, [CH]: shop("{ adapter: antigravity, workspace: monorepo, model: m }") }, files)).toContain("antigravity is not available on this server yet");
     expect(fresh({ ...files, [CH]: shop(NEW.replace("t3code", "any")) }, files)).toContain('["adapter"]');
   });
 });

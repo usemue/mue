@@ -111,7 +111,7 @@ describe("the configuration", () => {
     const t = (fm: string) => problems({ "policies/leads/x.md": `---\ntitle: X\ndescription: d\n${fm}---\nLead.\n` });
     expect(t("run: { adapter: t3code, provider: antigravity, model: gemini-4-neon }\n")).toBe("");
     expect(t("run: { provider: antigravity, model: gemini-4-neon }\n")).toContain("adapter");
-    expect(t("run: { adapter: devin, model: m }\n")).toContain("run.adapter: devin is not available on this server yet");
+    expect(t("run: { adapter: antigravity, model: m }\n")).toContain("run.adapter: antigravity is not available on this server yet");
     expect(t("run: { adapter: t3code, provider: any, model: m }\n")).toContain("'any' is not a provider");
     expect(t("model: opus\nrun: { adapter: t3code, provider: antigravity, model: gemini-4-neon }\n")).toContain("leave model and effort out");
   });
