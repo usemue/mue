@@ -1,0 +1,12 @@
+schema: 1
+id: "{{id:ch_decide}}"
+title: Decide
+description: A decision for a person; settle with the outcome.
+process:
+  exits:
+    decided:
+      kind: settle
+      summary: { required: true }
+    dropped:
+      kind: settle
+      summary: { required: false }

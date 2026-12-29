@@ -1,0 +1,21 @@
+[
+  {
+    "label": "click Add C1",
+    "click": "[data-action=add][data-sku=C1]"
+  },
+  {
+    "label": "goto #/cart",
+    "goto": "#/cart"
+  },
+  {
+    "label": "fill #promo = WELCOME5",
+    "fill": [
+      "#promo",
+      "WELCOME5"
+    ]
+  },
+  {
+    "label": "click Apply",
+    "click": "[data-action=apply-promo]"
+  }
+]

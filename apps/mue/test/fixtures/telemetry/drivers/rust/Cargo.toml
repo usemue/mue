@@ -1,0 +1,9 @@
+# B1 driver: the `sentry` crate (MIT), pinned here and by Cargo.lock. Contract in test/telemetry-mock.ts.
+[package]
+name = "mue-telemetry-driver"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sentry = { version = "=0.49.6", default-features = false, features = ["backtrace", "contexts", "ureq"] }

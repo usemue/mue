@@ -1,0 +1,4 @@
+schema: 1
+id: "{{id:ch_general}}"
+title: General
+description: Discussion between people and agents. No work is dispatched here.

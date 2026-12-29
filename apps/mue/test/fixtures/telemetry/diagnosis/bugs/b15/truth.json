@@ -1,0 +1,8 @@
+{
+  "file": "src/format.ts",
+  "function": "formatDate",
+  "line": 26,
+  "cause": "formatDate indexes the month names with `getUTCMonth() + 1` (months are already 0-based), so every date shows the next month and December dates have no name.",
+  "stratum": "control",
+  "depends": null
+}

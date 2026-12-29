@@ -1,0 +1,66 @@
+Return-Path: <carol@thirdparty.example>
+Received: from mail.thirdparty.example (mail.thirdparty.example [192.0.2.88])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id b6c9d2e5f8g1h4i7j0k3l6m9n2o5p8q1r4s7t0u3
+ for {{TOKEN_ADDRESS}};
+ Wed, 09 Dec 2026 08:41:17 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=thirdparty.example; s=k1;
+	h=Content-Type:From:Subject:To:Content-Language:User-Agent:MIME-Version:Date:
+	 Message-ID;
+	bh=iaJltnXF2SFeBR4bEuUFyhRc492XPbEIsDVDYhCyW0m=;
+	b=uSj5iiOdOviI706QbETNYd69F+K57Th3HYUHG9WL1WZiM/1ydb+XHA/vMOUuFl99a4
+	 S0w3eKdahzNXSNgozzkg4gfWPR9PzsJDqS0y/SiEcmsMc5ACRhboO4PAiDnZwWnwZF
+	 O37ed/eO0wLTamDa3V5cnXDVx6ymrAB4b8/5eOPQ0eCg3zFSXhhHbJU/jMmNYDQpI6
+	 HD+AjDOdsGBquBelU53h3xCjAC9QRksIXGXn+ihKkNMrvD7SNA4lqA1vOPIweHtXHq
+	 aMyZg/oTiu8en7cIjhYrzq6JTyP4iXDprIpH4Peh8MRrNEcUiPEXvmEYdARWhrru7a
+	 GCyIq9ff/GFr==
+Received: from [10.1.2.33] (unknown [192.0.2.140])
+	by mail.thirdparty.example (Postfix) with ESMTPSA id 4D3C2B1A09
+	for <{{TOKEN_ADDRESS}}>; Wed,  9 Dec 2026 08:41:16 +0000 (UTC)
+Content-Type: multipart/mixed; boundary="------------0QxV3k8bE2rN7yT1mL5pAa9c"
+Message-ID: <7c1e9a4b-2f60-4d8e-b3a7-5e0c9d1f2a84@thirdparty.example>
+Date: Wed, 9 Dec 2026 09:41:14 +0100
+MIME-Version: 1.0
+User-Agent: Mozilla Thunderbird
+Content-Language: en-US
+To: {{TOKEN_ADDRESS}}
+From: Carol Diaz <carol@thirdparty.example>
+Subject: Fwd: Your support request
+X-Mue-Fixture: Thunderbird forward-as-attachment from a third party (carol@thirdparty.example, not a thread participant) To the thread's reply-token address; carries the original Mue mail <mue-out-1@mue.example> as message/rfc822
+
+This is a multi-part message in MIME format.
+--------------0QxV3k8bE2rN7yT1mL5pAa9c
+Content-Type: text/plain; charset=UTF-8; format=flowed
+Content-Transfer-Encoding: 7bit
+
+Hi, Bob forwarded me this thread -- I'm the new purchasing contact at
+Customer Inc. Could you add me and resend the invoice?
+
+Carol
+
+--------------0QxV3k8bE2rN7yT1mL5pAa9c
+Content-Type: message/rfc822; name="Your support request.eml"
+Content-Disposition: attachment; filename="Your support request.eml"
+
+Return-Path: <support@in.mue.example>
+Received: from a8-31.smtp-out.amazonses.com (a8-31.smtp-out.amazonses.com [54.240.8.31])
+	by mx.customer.example (Postfix) with ESMTPS id 6C1F23C0A8
+	for <bob@customer.example>; Mon, 07 Dec 2026 14:15:00 +0000 (UTC)
+From: Mue Support <support@in.mue.example>
+Reply-To: {{TOKEN_ADDRESS}}
+To: bob@customer.example
+Subject: Your support request
+Message-ID: <mue-out-1@mue.example>
+Date: Mon, 07 Dec 2026 14:15:00 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Hi Bob,
+
+We've shipped a replacement unit. Tracking: 1Z999AA10123456784.
+
+Let us know when it arrives.
+
+-- Mue Support
+
+--------------0QxV3k8bE2rN7yT1mL5pAa9c--

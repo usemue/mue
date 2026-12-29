@@ -1,0 +1,15 @@
+schema: 1
+id: "{{id:ch_today}}"
+title: Today
+description: A morning summary of what is in flight, waiting and blocked.
+process:
+  prompt: prompt.md
+  run: { adapter: t3code, workspace: monorepo, provider: codex, model: gpt-6.1-sol, effort: low }
+  exits:
+    summarized:
+      kind: settle
+      summary: { required: true, max: 3000 }
+      notify: fyi
+# ops:
+#   schedules:
+#     - { id: morning, cron: "30 7 * * 1-5", tz: America/Toronto, title: "Today {{date}}" }

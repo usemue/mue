@@ -1,0 +1,7 @@
+schema: 1
+id: "{{id:ch_people}}"
+title: People
+description: Steps done by people.
+access:
+  grants:
+    work: [kind:human]

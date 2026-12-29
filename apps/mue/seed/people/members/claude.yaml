@@ -1,0 +1,6 @@
+id: "{{id:claude}}"
+name: Claude
+kind: agent
+role: member
+teams: [agents]
+steward: "{{owner}}"

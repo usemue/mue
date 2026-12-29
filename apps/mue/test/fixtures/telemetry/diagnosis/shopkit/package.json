@@ -1,0 +1,11 @@
+{
+  "name": "shopkit",
+  "version": "0.4.2",
+  "private": true,
+  "type": "module",
+  "description": "A small storefront: catalog, cart, checkout, accounts and order history.",
+  "scripts": {
+    "build": "bun build.ts",
+    "test": "bun test"
+  }
+}

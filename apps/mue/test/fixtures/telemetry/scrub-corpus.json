@@ -1,0 +1,378 @@
+{
+ "about": "B8's seeded-secret corpus: 40 distinct secrets in 12 places of one Sentry-shaped error event. A leak is any secrets[].value found in a dump. Both scrubbers (src/telemetry/scrub.ts, mue_scrub.py) must leave none.",
+ "places": [
+  "message",
+  "exception_value",
+  "breadcrumbs",
+  "request_url_query",
+  "request_headers",
+  "request_cookies",
+  "extra",
+  "contexts",
+  "user",
+  "tags",
+  "frame_vars",
+  "transaction"
+ ],
+ "secrets": [
+  {
+   "id": "s01",
+   "place": "message",
+   "rule": "jwt",
+   "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzZWVkMDEifQ.c2VlZDAxX3NpZ25hdHVyZQ"
+  },
+  {
+   "id": "s02",
+   "place": "message",
+   "rule": "aws_key_id",
+   "value": "AKIA2SEEDTWO0000XYZ1"
+  },
+  {
+   "id": "s03",
+   "place": "message",
+   "rule": "email",
+   "value": "seed03.alice@example.org"
+  },
+  {
+   "id": "s04",
+   "place": "message",
+   "rule": "card_luhn",
+   "value": "4012888888881881"
+  },
+  {
+   "id": "s05",
+   "place": "exception_value",
+   "rule": "github_token",
+   "value": "ghp_Seed05aBcDeFgHiJkLmNoPqRsTuVwXyZ012345"
+  },
+  {
+   "id": "s06",
+   "place": "exception_value",
+   "rule": "slack_token",
+   "value": "xoxb-505050505050-seed06slacktoken"
+  },
+  {
+   "id": "s07",
+   "place": "exception_value",
+   "rule": "whsec",
+   "value": "whsec_c2VlZDA3d2ViaG9va3NlY3JldA=="
+  },
+  {
+   "id": "s08",
+   "place": "exception_value",
+   "rule": "bearer",
+   "value": "seed08.bearer-token~value"
+  },
+  {
+   "id": "s09",
+   "place": "breadcrumbs",
+   "rule": "basic_auth",
+   "value": "c2VlZDA5OnBhc3N3b3Jk"
+  },
+  {
+   "id": "s10",
+   "place": "breadcrumbs",
+   "rule": "query_param",
+   "value": "seed10AccessTok"
+  },
+  {
+   "id": "s11",
+   "place": "breadcrumbs",
+   "rule": "denied_key",
+   "value": "seed11-hunter2-pw"
+  },
+  {
+   "id": "s12",
+   "place": "breadcrumbs",
+   "rule": "email",
+   "value": "seed12.bob@example.net"
+  },
+  {
+   "id": "s13",
+   "place": "request_url_query",
+   "rule": "query_param",
+   "value": "seed13ResetTok"
+  },
+  {
+   "id": "s14",
+   "place": "request_url_query",
+   "rule": "query_param",
+   "value": "seed14ApiKeyValue"
+  },
+  {
+   "id": "s15",
+   "place": "request_url_query",
+   "rule": "query_string_first_param",
+   "value": "seed15ClientSecret"
+  },
+  {
+   "id": "s16",
+   "place": "request_url_query",
+   "rule": "query_param",
+   "value": "seed16SigValue"
+  },
+  {
+   "id": "s17",
+   "place": "request_headers",
+   "rule": "auth_header",
+   "value": "seed17HeaderBearerTok"
+  },
+  {
+   "id": "s18",
+   "place": "request_headers",
+   "rule": "dropped_header",
+   "value": "seed18XApiKeyHeader"
+  },
+  {
+   "id": "s19",
+   "place": "request_headers",
+   "rule": "denied_key",
+   "value": "seed19XAuthToken"
+  },
+  {
+   "id": "s20",
+   "place": "request_headers",
+   "rule": "ip_truncation",
+   "value": "198.51.100.200"
+  },
+  {
+   "id": "s21",
+   "place": "request_cookies",
+   "rule": "cookies_dropped",
+   "value": "seed21SessionCookie"
+  },
+  {
+   "id": "s22",
+   "place": "request_cookies",
+   "rule": "cookies_dropped",
+   "value": "seed22RememberMe"
+  },
+  {
+   "id": "s23",
+   "place": "request_cookies",
+   "rule": "cookie_header",
+   "value": "seed23CookieHeaderSid"
+  },
+  {
+   "id": "s24",
+   "place": "extra",
+   "rule": "denied_key",
+   "value": "seed24-db-pass"
+  },
+  {
+   "id": "s25",
+   "place": "extra",
+   "rule": "pem_private_key",
+   "value": "MIIBseed25PEMbody"
+  },
+  {
+   "id": "s26",
+   "place": "extra",
+   "rule": "denied_key_nested",
+   "value": "seed26NestedApiKey"
+  },
+  {
+   "id": "s27",
+   "place": "contexts",
+   "rule": "denied_key",
+   "value": "seed27AppApiToken"
+  },
+  {
+   "id": "s28",
+   "place": "contexts",
+   "rule": "github_token",
+   "value": "github_pat_seed28ABCDEFGHIJKLMNOPQRSTUVWX"
+  },
+  {
+   "id": "s29",
+   "place": "contexts",
+   "rule": "email",
+   "value": "seed29.carol@example.com"
+  },
+  {
+   "id": "s30",
+   "place": "user",
+   "rule": "email",
+   "value": "seed30.dave@example.com"
+  },
+  {
+   "id": "s31",
+   "place": "user",
+   "rule": "ip_truncation",
+   "value": "203.0.113.231"
+  },
+  {
+   "id": "s32",
+   "place": "user",
+   "rule": "denied_key",
+   "value": "seed32UserSessionTok"
+  },
+  {
+   "id": "s33",
+   "place": "tags",
+   "rule": "denied_key",
+   "value": "seed33TagAuthToken"
+  },
+  {
+   "id": "s34",
+   "place": "tags",
+   "rule": "email",
+   "value": "seed34.erin@example.com"
+  },
+  {
+   "id": "s35",
+   "place": "tags",
+   "rule": "denied_key",
+   "value": "seed35CsrfTag"
+  },
+  {
+   "id": "s36",
+   "place": "frame_vars",
+   "rule": "denied_key",
+   "value": "seed36-frame-pw"
+  },
+  {
+   "id": "s37",
+   "place": "frame_vars",
+   "rule": "bearer",
+   "value": "seed37FrameBearer"
+  },
+  {
+   "id": "s38",
+   "place": "frame_vars",
+   "rule": "denied_key",
+   "value": "seed38FrameToken"
+  },
+  {
+   "id": "s39",
+   "place": "transaction",
+   "rule": "jwt",
+   "value": "eyJhbGciOiJub25lIn0.eyJzZWVkIjozOX0.c2VlZDM5c2ln"
+  },
+  {
+   "id": "s40",
+   "place": "transaction",
+   "rule": "email",
+   "value": "seed40.frank@example.com"
+  }
+ ],
+ "event": {
+  "event_id": "5eed0000000000000000000000000001",
+  "timestamp": 1765280000.5,
+  "platform": "python",
+  "level": "error",
+  "release": "corpus@1",
+  "environment": "test",
+  "message": "payment failed for seed03.alice@example.org card 4012888888881881 using AKIA2SEEDTWO0000XYZ1 and session eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzZWVkMDEifQ.c2VlZDAxX3NpZ25hdHVyZQ",
+  "transaction": "/reset/eyJhbGciOiJub25lIn0.eyJzZWVkIjozOX0.c2VlZDM5c2ln for seed40.frank@example.com",
+  "exception": {
+   "values": [
+    {
+     "type": "UpstreamError",
+     "value": "auth to github with ghp_Seed05aBcDeFgHiJkLmNoPqRsTuVwXyZ012345 and slack xoxb-505050505050-seed06slacktoken failed; hook whsec_c2VlZDA3d2ViaG9va3NlY3JldA==; header Bearer seed08.bearer-token~value",
+     "mechanism": {
+      "type": "generic",
+      "handled": false
+     },
+     "stacktrace": {
+      "frames": [
+       {
+        "filename": "app/billing.py",
+        "function": "charge",
+        "lineno": 42,
+        "in_app": true,
+        "vars": {
+         "password": "seed36-frame-pw",
+         "headers": "{'Authorization': 'Bearer seed37FrameBearer'}",
+         "token": "seed38FrameToken",
+         "amount": 12
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "breadcrumbs": {
+   "values": [
+    {
+     "timestamp": 1765279990,
+     "category": "http",
+     "message": "GET with Basic c2VlZDA5OnBhc3N3b3Jk",
+     "level": "info",
+     "data": {
+      "url": "https://api.example.com/v1/items?access_token=seed10AccessTok&page=2",
+      "method": "GET"
+     }
+    },
+    {
+     "timestamp": 1765279995,
+     "category": "auth",
+     "message": "login as seed12.bob@example.net",
+     "level": "info",
+     "data": {
+      "password": "seed11-hunter2-pw"
+     }
+    }
+   ]
+  },
+  "request": {
+   "url": "https://app.example.com/reset?token=seed13ResetTok&api_key=seed14ApiKeyValue&lang=en",
+   "method": "POST",
+   "query_string": "client_secret=seed15ClientSecret&signature=seed16SigValue&x=1",
+   "headers": {
+    "Authorization": "Bearer seed17HeaderBearerTok",
+    "X-Api-Key": "seed18XApiKeyHeader",
+    "X-Auth-Token": "seed19XAuthToken",
+    "X-Forwarded-For": "198.51.100.200, 10.1.2.3",
+    "Cookie": "theme=dark; sid=seed23CookieHeaderSid",
+    "User-Agent": "corpus/1"
+   },
+   "cookies": {
+    "session_id": "seed21SessionCookie",
+    "remember_me": "seed22RememberMe"
+   }
+  },
+  "extra": {
+   "db_password": "seed24-db-pass",
+   "note": "-----BEGIN RSA PRIVATE KEY-----\nMIIBseed25PEMbody\n-----END RSA PRIVATE KEY-----",
+   "nested": {
+    "items": [
+     {
+      "apiKey": "seed26NestedApiKey",
+      "ok": 1
+     }
+    ]
+   },
+   "plain": "kept"
+  },
+  "contexts": {
+   "app": {
+    "api_token": "seed27AppApiToken",
+    "name": "corpus"
+   },
+   "runtime": {
+    "note": "deployed with github_pat_seed28ABCDEFGHIJKLMNOPQRSTUVWX"
+   },
+   "device": {
+    "owner_email": "seed29.carol@example.com"
+   },
+   "trace": {
+    "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "span_id": "00f067aa0ba902b7"
+   }
+  },
+  "user": {
+   "id": "u-corpus",
+   "email": "seed30.dave@example.com",
+   "ip_address": "203.0.113.231",
+   "session_token": "seed32UserSessionTok"
+  },
+  "tags": {
+   "auth_token": "seed33TagAuthToken",
+   "contact": "seed34.erin@example.com",
+   "csrf": "seed35CsrfTag",
+   "region": "ca"
+  }
+ }
+}

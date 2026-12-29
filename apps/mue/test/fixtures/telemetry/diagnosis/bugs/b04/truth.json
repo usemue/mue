@@ -1,0 +1,8 @@
+{
+  "file": "src/ui/views/product.ts",
+  "function": "reviewsBlock",
+  "line": 37,
+  "cause": "with reviewSnippets on, reviewsBlock quotes the top review without checking there is one; for a product with no reviews `top` is undefined and `top.body` throws.",
+  "stratum": "at_throw",
+  "depends": "flag"
+}

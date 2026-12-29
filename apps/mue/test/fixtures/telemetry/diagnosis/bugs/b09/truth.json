@@ -1,0 +1,8 @@
+{
+  "file": "src/format.ts",
+  "function": "initials",
+  "line": 41,
+  "cause": "initials splits on single spaces, so a name with a double, leading or trailing space yields an empty part and `part[0].toUpperCase()` throws.",
+  "stratum": "at_throw",
+  "depends": null
+}

@@ -1,0 +1,5 @@
+id: "{{id:owner}}"
+name: "{{owner_name}}"
+kind: human
+role: owner
+teams: [people]

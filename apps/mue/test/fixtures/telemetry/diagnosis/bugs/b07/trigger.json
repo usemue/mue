@@ -1,0 +1,32 @@
+[
+  {
+    "label": "click Add A1",
+    "click": "[data-action=add][data-sku=A1]"
+  },
+  {
+    "label": "goto #/cart",
+    "goto": "#/cart"
+  },
+  {
+    "label": "fill #promo = SAVE10",
+    "fill": [
+      "#promo",
+      "SAVE10"
+    ]
+  },
+  {
+    "label": "click Apply",
+    "click": "[data-action=apply-promo]"
+  },
+  {
+    "label": "fill #qty-A1 = 2",
+    "fill": [
+      "#qty-A1",
+      "2"
+    ]
+  },
+  {
+    "label": "click Update A1",
+    "click": "[data-action=set-qty][data-sku=A1]"
+  }
+]

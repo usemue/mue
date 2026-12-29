@@ -1,0 +1,8 @@
+{
+  "file": "src/inventory.ts",
+  "function": "reserve",
+  "line": 42,
+  "cause": "reserve computes the free units as `reserved - onHand` (inverted), so any reservation of a stocked SKU looks like it exceeds the free stock.",
+  "stratum": "control",
+  "depends": null
+}

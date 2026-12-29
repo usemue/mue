@@ -1,0 +1,6 @@
+# The Worker entry of mue-gate, for the local workerd smoke only (scripts/gate-worker-smoke.ts runs
+# `wrangler dev --local` and passes the environment with --var). A real deployment keeps MUE_GATE_SECRET in
+# `wrangler secret`, never here.
+name = "mue-gate"
+main = "worker.ts"
+compatibility_date = "2025-11-01"

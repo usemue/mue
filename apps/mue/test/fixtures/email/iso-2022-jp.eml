@@ -1,0 +1,38 @@
+Return-Path: <tanaka@customer.example>
+Received: from smtp.customer.example (smtp.customer.example [203.0.113.25])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id r3s6t9u2v5w8x1y4z7a0b3c6d9e2f5g8h1i4j7k0
+ for support@in.mue.example;
+ Tue, 08 Dec 2026 01:12:40 +0000 (UTC)
+Received: from [192.168.1.20] (p1234567-ipngn100.example.ne.jp [203.0.113.200])
+	by smtp.customer.example (Postfix) with ESMTPSA id 2C4E6A8B0D
+	for <support@in.mue.example>; Tue,  8 Dec 2026 10:12:39 +0900 (JST)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=customer.example; s=default;
+	h=Date:From:To:Subject:Message-Id:MIME-Version:Content-Type;
+	bh=tuxYPwIScMKWbjziuQt3qVBMwVfvpxa/I3RYOL1pj0s=;
+	b=o2IkKdCJPqw8+sLVxl8CbvGsL+2ZoLyvHy7QOZi2441CCsNMz2ItuTO2WCte9P43no
+	 jyDjuda5RToLdRJLDJPgeTDDpeQCaX4aegwJalgoeAP6oLn5EEY59M7DX6sxrMNrLk
+	 B/v0JcHqbuCuiWLLigyLRPWgmvnzU+isPdLzl0KgIU3RNiVyWmCdaQxO9xBqDKJclj
+	 fN/oOYcrXeyHfJC04nr+CUDQm9puy+DbYWJJ8meda2GZ0XH+y00xAt1WfdnAALp+Ts
+	 4Hk8EQxZkLSlT+l46dzTV0hLB+lLOcCnCWa9uQxXjK3YOUw975OM3nuZfPoVNvpbpi
+	 db3UuZxnfrjy==
+Date: Tue, 08 Dec 2026 10:12:36 +0900
+From: =?ISO-2022-JP?B?GyRCRURDZhsoQiAbJEJCQE86GyhC?= <tanaka@customer.example>
+To: support@in.mue.example
+Subject: =?ISO-2022-JP?B?GyRCJDRDbUo4JE5HW0F3JEskRCQkJEYbKEI=?=
+Message-Id: <20261208101236.6F3A.TANAKA@customer.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="ISO-2022-JP"
+Content-Transfer-Encoding: 7bit
+X-Mailer: Becky! ver. 2.81.04 [ja]
+X-Mue-Fixture: Japanese mail: ISO-2022-JP body (7bit with real escape sequences), RFC 2047 =?ISO-2022-JP?B?...?= subject and From display name
+
+Mue サポート御中
+
+いつもお世話になっております。田中です。
+先週注文した商品がまだ届いておりません。
+注文番号は 10517 です。
+配送状況を確認していただけますでしょうか。
+
+よろしくお願いいたします。
+
+田中 太郎

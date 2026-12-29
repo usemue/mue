@@ -1,0 +1,79 @@
+Return-Path: <erin@customer.example>
+Received: from st43p00im-ztdg10061901.me.com (st43p00im-ztdg10061901.me.com [17.58.63.172])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id c3d8e1f6a9b2g5h0i7j4k1l8m3n6o9p2q5r0s7t4
+ for support@in.mue.example;
+ Tue, 08 Dec 2026 16:20:03 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=customer.example; s=sig1; t=1796746802;
+	h=From:Content-Type:Mime-Version:Subject:Message-Id:Date:To:x-icloud-hme;
+	bh=okpmHfbBtJeUvAwz8KCn8aDJjOPJRwm9AY5uJY2qYHU=;
+	b=EOTrgxadl2g6K6Tc+3UFWLzy5YhVWjj8xp5ShIMzcpXyiTIhDhL5YeVLoLBJrlvScl
+	 NqF6kgZnIJ66YvsjOe2gxu2qite7jViOzv7qWDjn+5IdQxtA+H/M9K+BrdvyX9Nzle
+	 lsULa97DZ7IoljVYeDBe/a6McwAF1IDKHZ/sUMkgm1Y6bYsarnzxblwI+ahPhkl4+p
+	 1CD2bpsHNBVksiv3+OKp9DRuplOZcorGxHlew8c1wHTVfFrZlV3WLtzG3kwQWMqVvb
+	 OQcXicX1yyT6HSJoQ6qlZ4dPVPgd5z6H4DV0DJk78jraNOLSIJquYoknPFj3/M0Wds
+	 a0v4eeZbEcuN==
+Received: from smtpclient.apple (st43p00im-ztdg10061901.me.com [17.58.63.172])
+	by st43p00im-ztdg10061901.me.com (Postfix) with ESMTPSA id 4F1E21C01A3
+	for <support@in.mue.example>; Tue,  8 Dec 2026 16:20:02 +0000 (UTC)
+From: Erin Park <erin@customer.example>
+Content-Type: multipart/alternative;
+	boundary="Apple-Mail=_5B1C9A0E-2F3D-4A7B-9C1E-8D6F0A2B4C3E"
+Mime-Version: 1.0 (Mac OS X Mail 16.0 \(3826.400.111\))
+Subject: Damaged packaging photo
+Message-Id: <E4A1B9C2-7D3F-4B8E-9A61-2C5F0D8E3B17@customer.example>
+Date: Tue, 8 Dec 2026 11:19:58 -0500
+To: support@in.mue.example
+X-Mailer: Apple Mail (2.3826.400.111)
+X-Mue-Fixture: Apple Mail multipart/alternative { text/plain, multipart/related { text/html, inline image/png referenced as cid: } }
+
+
+--Apple-Mail=_5B1C9A0E-2F3D-4A7B-9C1E-8D6F0A2B4C3E
+Content-Transfer-Encoding: 7bit
+Content-Type: text/plain;
+	charset=us-ascii
+
+Hi,
+
+The box arrived crushed on one corner. Photo below.
+
+Can you send a replacement?
+
+Erin
+
+--Apple-Mail=_5B1C9A0E-2F3D-4A7B-9C1E-8D6F0A2B4C3E
+Content-Transfer-Encoding: 7bit
+Content-Type: multipart/related;
+	type="text/html";
+	boundary="Apple-Mail=_D7E2A4C1-9B3F-4E8D-A6C0-1F5B2E9D7A34"
+
+
+--Apple-Mail=_D7E2A4C1-9B3F-4E8D-A6C0-1F5B2E9D7A34
+Content-Transfer-Encoding: 7bit
+Content-Type: text/html;
+	charset=us-ascii
+
+<html aria-label="message body"><head><meta http-equiv="content-type" content="text/html; charset=us-ascii"></head><body style="overflow-wrap: break-word; -webkit-nbsp-mode: space; line-break: after-white-space;">Hi,<div><br></div><div>The box arrived crushed on one corner. Photo below.</div><div><br></div><div><img apple-inline="yes" id="A1C2E3F4-5B6D-4E7F-8A9B-0C1D2E3F4A5B" width="16" height="16" src="cid:6B2F7E1A-3C4D-4E5F-8A9B-0C1D2E3F4A5B"></div><div><br></div><div>Can you send a replacement?</div><div><br></div><div>Erin</div></body></html>
+--Apple-Mail=_D7E2A4C1-9B3F-4E8D-A6C0-1F5B2E9D7A34
+Content-Transfer-Encoding: base64
+Content-Disposition: inline;
+	filename=packaging.png
+Content-Type: image/png;
+	x-unix-mode=0644;
+	name="packaging.png"
+Content-Id: <6B2F7E1A-3C4D-4E5F-8A9B-0C1D2E3F4A5B>
+
+iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAACUklEQVR42gXBIQ6AIAAAQJ/mA3iA
+kUAyOAOJOUdyBBMzGJgjOAMzkJxzJEcwMSPBRDIYGdm7LIcXgGcBDYJbDXUDFYPzACcJxxXyHfYW
+djekDyQvxBFWWV5eoDyL0qByq0vdlIqV81BOshzXku9lb8vuLulTkrfEsayyHF8AnwU2CG811g1W
+DM8DniQeV8x33Fvc3Zg+mLwYR1xleXuB9ixag9qtbnXTKtbOQzvJdlxbvre9bbu7pU9L3hbHtspy
+dgF2FswgttVMN0wxNg9skmxcGd9Zb1l3M/ow8jIcWZXl/AL8LLhBfKu5brhifB74JPm4cr7z3vLu
+5vTh5OU48irLxQXEWQiDxFYL3QjFxDyISYpxFXwXvRXdLegjyCtwFFWWLxdYzmIxaNnqRTeLYss8
+LJNcxnXh+9LbpbsX+izkXXBcqizXF9BnoQ3SW611oxXT86AnqcdV8133Vne3po8mr8ZRV1l+XOA4
+i8OgY6sP3RyKHfNwTPIY14PvR2+P7j7oc5D3wPGostxewJ6FNchutdWNVczOg52kHVfLd9tb292W
+Ppa8FkdbZbm7gDsLZ5Dbaqcbp5ibBzdJN66O7663rrsdfRx5HY6uynJ/AX8W3iC/1V43XjE/D36S
+flw9331vfXd7+njyehx9leXhAuEsgkFhq4NugmJhHsIkw7gGvofehu4O9AnkDTiGKsu/C3xn8Rn0
+bfWnm0+xbx6+SX7j+vH96+3X3R99PvJ+OH5VlqcLpLNIBqWtTrpJiqV5SJNM45r4nnqbujvRJ5E3
+4ZiqH/+c4BDAtl6fAAAAAElFTkSuQmCC
+--Apple-Mail=_D7E2A4C1-9B3F-4E8D-A6C0-1F5B2E9D7A34--
+
+--Apple-Mail=_5B1C9A0E-2F3D-4A7B-9C1E-8D6F0A2B4C3E--

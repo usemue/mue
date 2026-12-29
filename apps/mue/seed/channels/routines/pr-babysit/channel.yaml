@@ -1,0 +1,19 @@
+schema: 1
+id: "{{id:ch_pr_babysit}}"
+title: PR babysit
+description: Every two hours on weekdays, check open pull requests for red checks or stale reviews.
+process:
+  prompt: prompt.md
+  run: { adapter: t3code, workspace: monorepo, provider: codex, model: gpt-6.1-sol, effort: low }
+  exits:
+    checked:
+      kind: settle
+      summary: { required: true }
+    needs_fix:
+      kind: settle
+      summary: { required: true }
+      create:
+        - { id: fix, channel: /dev/implement, title: "Fix: {{thread.title}}", body: required }
+# ops:
+#   schedules:
+#     - { id: two-hourly, cron: "0 9-17/2 * * 1-5", tz: America/Toronto, title: "PR check {{date}}" }

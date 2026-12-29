@@ -1,0 +1,11 @@
+--- a/src/wishlist.ts
++++ b/src/wishlist.ts
+@@ -4,7 +4,7 @@
+ import type { Product, WishItem } from "./types";
+ 
+ export function wishFromRecord(record: WishRecord): WishItem {
+-  return { sku: record.product_sku, addedAt: Date.parse(record.added_at) };
++  return { sku: record.sku, addedAt: Date.parse(record.added_at) };
+ }
+ 
+ export function isWished(list: readonly WishItem[], sku: string): boolean {

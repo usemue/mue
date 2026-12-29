@@ -1,0 +1,1205 @@
+{
+ "source": "posthog-node 6.8.4 / @posthog/core 1.72.0 getFeatureFlagHash (MIT)",
+ "vectors": [
+  {
+   "key": "beta-feature",
+   "distinct_id": "",
+   "salt": "variant",
+   "hash": 0.5470965477033222
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": " ",
+   "salt": "",
+   "hash": 0.36690788295958365
+  },
+  {
+   "key": "a",
+   "distinct_id": "user@example.com",
+   "salt": "",
+   "hash": 0.9458823179597529
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "ÄÖÜ-äöü",
+   "salt": "variant",
+   "hash": 0.8328734759709334
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "😀-emoji",
+   "salt": "",
+   "hash": 0.753161038249439
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "\u0000nul",
+   "salt": "",
+   "hash": 0.07506541682158993
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "\ud800lone",
+   "salt": "variant",
+   "hash": 0.8714842873442419
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "salt": "-salt",
+   "hash": 0.7521640943717283
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "0",
+   "salt": "",
+   "hash": 0.8264443509516202
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "-1",
+   "salt": "variant",
+   "hash": 0.2659479661024994
+  },
+  {
+   "key": "a",
+   "distinct_id": "null",
+   "salt": "",
+   "hash": 0.6969733331548795
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "true",
+   "salt": "",
+   "hash": 0.9223353949828513
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "id with spaces",
+   "salt": "variant",
+   "hash": 0.7056225269263221
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "ID-UPPER",
+   "salt": "",
+   "hash": 0.9359109160213255
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "id/slash?q=1&x=2",
+   "salt": "-salt",
+   "hash": 0.13283188146305863
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "01HZX5V2Q7J1Y3K4M5N6P7Q8R9",
+   "salt": "variant",
+   "hash": 0.7730454552222393
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "",
+   "salt": "",
+   "hash": 0.47319597683880277
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": " ",
+   "salt": "",
+   "hash": 0.36690788295958365
+  },
+  {
+   "key": "a",
+   "distinct_id": "user@example.com",
+   "salt": "variant",
+   "hash": 0.6024500769226633
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "ÄÖÜ-äöü",
+   "salt": "",
+   "hash": 0.32054373605036074
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "😀-emoji",
+   "salt": "",
+   "hash": 0.753161038249439
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "\u0000nul",
+   "salt": "variant",
+   "hash": 0.12909200567389
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "\ud800lone",
+   "salt": "",
+   "hash": 0.23976051235925167
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "salt": "",
+   "hash": 0.7742975826498517
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "0",
+   "salt": "variant",
+   "hash": 0.3314376358330572
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "-1",
+   "salt": "",
+   "hash": 0.5258844619429823
+  },
+  {
+   "key": "a",
+   "distinct_id": "null",
+   "salt": "",
+   "hash": 0.6969733331548795
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "true",
+   "salt": "variant",
+   "hash": 0.2432495045829448
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "id with spaces",
+   "salt": "-salt",
+   "hash": 0.49858878675164653
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "ID-UPPER",
+   "salt": "",
+   "hash": 0.9359109160213255
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "id/slash?q=1&x=2",
+   "salt": "variant",
+   "hash": 0.40104911301031754
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "01HZX5V2Q7J1Y3K4M5N6P7Q8R9",
+   "salt": "",
+   "hash": 0.480861894641297
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-4be49g-32",
+   "salt": "",
+   "hash": 0.5010498877818376
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-f288h3-33",
+   "salt": "variant",
+   "hash": 0.26380917790349034
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-43woz8-34",
+   "salt": "",
+   "hash": 0.7104991861244389
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-68tvbu-35",
+   "salt": "-salt",
+   "hash": 0.2192400614900082
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-dsrhgl-36",
+   "salt": "variant",
+   "hash": 0.14024235257278053
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-1f7pey-37",
+   "salt": "",
+   "hash": 0.21807396915331695
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-9pbpr4-38",
+   "salt": "",
+   "hash": 0.7942219782573815
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-4l4sc8-39",
+   "salt": "variant",
+   "hash": 0.1888064198899497
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-eihmaf-40",
+   "salt": "",
+   "hash": 0.601735363707782
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-c5m2rk-41",
+   "salt": "",
+   "hash": 0.5110756926225273
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-1a5xmt-42",
+   "salt": "variant",
+   "hash": 0.2730537352754309
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-300b2z-43",
+   "salt": "",
+   "hash": 0.04416579701854949
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-8rcbu8-44",
+   "salt": "",
+   "hash": 0.6787875425845584
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-gcck1h-45",
+   "salt": "variant",
+   "hash": 0.33695917134057074
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-fdlzib-46",
+   "salt": "",
+   "hash": 0.555431079916344
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-8wzs20-47",
+   "salt": "",
+   "hash": 0.6915002693815763
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-fyc7el-48",
+   "salt": "variant",
+   "hash": 0.6135355431938198
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-gercup-49",
+   "salt": "-salt",
+   "hash": 0.5403954796625285
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-e2lpgk-50",
+   "salt": "",
+   "hash": 0.06056938251152254
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-5gu4i-51",
+   "salt": "variant",
+   "hash": 0.05662999643998289
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-9we7ry-52",
+   "salt": "",
+   "hash": 0.5679899115683679
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-diy2g4-53",
+   "salt": "",
+   "hash": 0.3319269755800208
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-bfdiaq-54",
+   "salt": "variant",
+   "hash": 0.788228652206476
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-dev9od-55",
+   "salt": "",
+   "hash": 0.4388674007188557
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-47chls-56",
+   "salt": "-salt",
+   "hash": 0.7530483941630598
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-5bj7nl-57",
+   "salt": "variant",
+   "hash": 0.9166069237173606
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-gebe9a-58",
+   "salt": "",
+   "hash": 0.9593337997951323
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-5ag57s-59",
+   "salt": "",
+   "hash": 0.08915466769085253
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-gblpln-60",
+   "salt": "variant",
+   "hash": 0.5022669262820116
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-1p7l9l-61",
+   "salt": "",
+   "hash": 0.8568038221162926
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-4dovfx-62",
+   "salt": "",
+   "hash": 0.31077053009855693
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-b2zsjp-63",
+   "salt": "variant",
+   "hash": 0.8225596340168316
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-8or97u-64",
+   "salt": "",
+   "hash": 0.16714910683065676
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-fmhg6q-65",
+   "salt": "",
+   "hash": 0.984659001817533
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-1dlkcq-66",
+   "salt": "variant",
+   "hash": 0.8603877054141615
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-6ccl2f-67",
+   "salt": "",
+   "hash": 0.6112177980193974
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-8qldbx-68",
+   "salt": "",
+   "hash": 0.14610692701695382
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-6cbcxc-69",
+   "salt": "variant",
+   "hash": 0.016050246632725328
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-526fez-70",
+   "salt": "-salt",
+   "hash": 0.11590048325902921
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-4quus0-71",
+   "salt": "",
+   "hash": 0.7495554240718508
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-1vwoy8-72",
+   "salt": "variant",
+   "hash": 0.058436944491181544
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-4tr38q-73",
+   "salt": "",
+   "hash": 0.38295549636777254
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-cutor-74",
+   "salt": "",
+   "hash": 0.6990776571121681
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-3wqa9x-75",
+   "salt": "variant",
+   "hash": 0.29496444691524415
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-5yqt70-76",
+   "salt": "",
+   "hash": 0.9732154813032438
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-a9xtg9-77",
+   "salt": "-salt",
+   "hash": 0.9914356227899688
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-ktpe4-78",
+   "salt": "variant",
+   "hash": 0.16477543300456463
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-6t1vym-79",
+   "salt": "",
+   "hash": 0.11086533575095014
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-c617qc-80",
+   "salt": "",
+   "hash": 0.5364003020765533
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-bfwz9x-81",
+   "salt": "variant",
+   "hash": 0.885273378327816
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-g50kab-82",
+   "salt": "",
+   "hash": 0.7851108608790458
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-3a3681-83",
+   "salt": "",
+   "hash": 0.22269064477101666
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-atfg4n-84",
+   "salt": "variant",
+   "hash": 0.36957546439453476
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-b2mu4o-85",
+   "salt": "",
+   "hash": 0.5212009607542671
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-5x1fjt-86",
+   "salt": "",
+   "hash": 0.7057720679202242
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-f9als8-87",
+   "salt": "variant",
+   "hash": 0.028539985960880934
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-a8vnyw-88",
+   "salt": "",
+   "hash": 0.3058248820103573
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-21y1rf-89",
+   "salt": "",
+   "hash": 0.4735131304481597
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-2qfbm6-90",
+   "salt": "variant",
+   "hash": 0.8629442888513891
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-frjbr4-91",
+   "salt": "-salt",
+   "hash": 0.9114224661905516
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-asfln8-92",
+   "salt": "",
+   "hash": 0.2977261702824455
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-dbwmqi-93",
+   "salt": "variant",
+   "hash": 0.019827787337995693
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-d6txtx-94",
+   "salt": "",
+   "hash": 0.05458749931650527
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-fip5cy-95",
+   "salt": "",
+   "hash": 0.9826596439358287
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-ft8lji-96",
+   "salt": "variant",
+   "hash": 0.506303111840564
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-jq5ti-97",
+   "salt": "",
+   "hash": 0.8490230039710894
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-7dv3ek-98",
+   "salt": "-salt",
+   "hash": 0.8823577361618777
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-35vrvf-99",
+   "salt": "variant",
+   "hash": 0.23314583929019458
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-ft15v-100",
+   "salt": "",
+   "hash": 0.5515622876456041
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-5g4t4t-101",
+   "salt": "",
+   "hash": 0.17513095984936472
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-3xuoip-102",
+   "salt": "variant",
+   "hash": 0.011705063406806385
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-84c19z-103",
+   "salt": "",
+   "hash": 0.21060309248432324
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-av1v2u-104",
+   "salt": "",
+   "hash": 0.6997189693277374
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-3dxfxy-105",
+   "salt": "variant",
+   "hash": 0.41394946253990134
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-bt6dmx-106",
+   "salt": "",
+   "hash": 0.7068557167171617
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-dgpsjx-107",
+   "salt": "",
+   "hash": 0.8706813030062369
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-8xrfwa-108",
+   "salt": "variant",
+   "hash": 0.2125352207610846
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-3l6vxh-109",
+   "salt": "",
+   "hash": 0.6858688934910793
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-7yxdpk-110",
+   "salt": "",
+   "hash": 0.9049090506223115
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-clxhjm-111",
+   "salt": "variant",
+   "hash": 0.912104148470304
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-71xe88-112",
+   "salt": "-salt",
+   "hash": 0.7445217273841354
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-bophlz-113",
+   "salt": "",
+   "hash": 0.06511780880915544
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-1vj1ro-114",
+   "salt": "variant",
+   "hash": 0.891951009651545
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-bmalh7-115",
+   "salt": "",
+   "hash": 0.6692284055193589
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-hn5rx-116",
+   "salt": "",
+   "hash": 0.49364228580958786
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-dzf1r3-117",
+   "salt": "variant",
+   "hash": 0.8864719860374738
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-a7l6es-118",
+   "salt": "",
+   "hash": 0.03832298632824921
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-elz7kh-119",
+   "salt": "-salt",
+   "hash": 0.1665747311082322
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-2g3nw6-120",
+   "salt": "variant",
+   "hash": 0.5215462981173744
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-ephrdu-121",
+   "salt": "",
+   "hash": 0.38774263806092446
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-139i4t-122",
+   "salt": "",
+   "hash": 0.31671409580530896
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-rociv-123",
+   "salt": "variant",
+   "hash": 0.09872727951776322
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-bg6e1k-124",
+   "salt": "",
+   "hash": 0.513147144505342
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-ct5yro-125",
+   "salt": "",
+   "hash": 0.6475707542045065
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-3cc85p-126",
+   "salt": "variant",
+   "hash": 0.9907608592500952
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-4vlul7-127",
+   "salt": "",
+   "hash": 0.5457232284975094
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-9kxyrz-128",
+   "salt": "",
+   "hash": 0.630121329118408
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-7gqi7e-129",
+   "salt": "variant",
+   "hash": 0.885939399283037
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-1rw7sp-130",
+   "salt": "",
+   "hash": 0.09434275567975078
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-3xe9kq-131",
+   "salt": "",
+   "hash": 0.2082557804032557
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-bgfeg7-132",
+   "salt": "variant",
+   "hash": 0.5770528822630242
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-9sfk7o-133",
+   "salt": "-salt",
+   "hash": 0.3438305675682665
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-48jku1-134",
+   "salt": "",
+   "hash": 0.9520315320275456
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-b3zayt-135",
+   "salt": "variant",
+   "hash": 0.8579382079737542
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-60nbri-136",
+   "salt": "",
+   "hash": 0.9568420179070922
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-9cv9zb-137",
+   "salt": "",
+   "hash": 0.6987062609534895
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-8w2t1r-138",
+   "salt": "variant",
+   "hash": 0.815134664875914
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-5cwnao-139",
+   "salt": "",
+   "hash": 0.5863417950143238
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-1a1a4e-140",
+   "salt": "-salt",
+   "hash": 0.6157228702249686
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-dlgjl3-141",
+   "salt": "variant",
+   "hash": 0.44962873199581765
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-156esy-142",
+   "salt": "",
+   "hash": 0.6516391414227528
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-6rllqh-143",
+   "salt": "",
+   "hash": 0.6151686602491215
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-5tlnfg-144",
+   "salt": "variant",
+   "hash": 0.45226873108673493
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-15losz-145",
+   "salt": "",
+   "hash": 0.18307393302189648
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-emgg7v-146",
+   "salt": "",
+   "hash": 0.11163127268082325
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-h61bd-147",
+   "salt": "variant",
+   "hash": 0.23446341548329902
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-1wcet-148",
+   "salt": "",
+   "hash": 0.9074316243171265
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-etx03l-149",
+   "salt": "",
+   "hash": 0.39138190488207947
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-djkrox-150",
+   "salt": "variant",
+   "hash": 0.19233130457834124
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-b3ma90-151",
+   "salt": "",
+   "hash": 0.15326716691992276
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-3wt2ki-152",
+   "salt": "",
+   "hash": 0.9632456723709871
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-buszx9-153",
+   "salt": "variant",
+   "hash": 0.6860253363207911
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-2xmgg0-154",
+   "salt": "-salt",
+   "hash": 0.5596538327218372
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-5g0bdc-155",
+   "salt": "",
+   "hash": 0.2801676662411701
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-4m5ken-156",
+   "salt": "variant",
+   "hash": 0.3801044812435389
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-341jbf-157",
+   "salt": "",
+   "hash": 0.5049652834871811
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-26asi-158",
+   "salt": "",
+   "hash": 0.5872956157302339
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-1kgd2-159",
+   "salt": "variant",
+   "hash": 0.9196247232984848
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-898lza-160",
+   "salt": "",
+   "hash": 0.971815069769545
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-843mr0-161",
+   "salt": "-salt",
+   "hash": 0.31866394658666963
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-mkhbs-162",
+   "salt": "variant",
+   "hash": 0.22417795473930313
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-9ww8hb-163",
+   "salt": "",
+   "hash": 0.7558350167127037
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-3mcdsz-164",
+   "salt": "",
+   "hash": 0.5192652576188517
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-1qdg0y-165",
+   "salt": "variant",
+   "hash": 0.19991153009204607
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-bc89mc-166",
+   "salt": "",
+   "hash": 0.5990964123762004
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-8b3cor-167",
+   "salt": "",
+   "hash": 0.862848538830472
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-b3qx0h-168",
+   "salt": "variant",
+   "hash": 0.6223822265235417
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-g8wwbo-169",
+   "salt": "",
+   "hash": 0.5097657704376077
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-9jvo39-170",
+   "salt": "",
+   "hash": 0.11235385925928887
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-5835n9-171",
+   "salt": "variant",
+   "hash": 0.08965908787793433
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-dczx9g-172",
+   "salt": "",
+   "hash": 0.3454779578939028
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-44fot1-173",
+   "salt": "",
+   "hash": 0.8721260905421866
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-92fdsc-174",
+   "salt": "variant",
+   "hash": 0.785721294932929
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-99cnik-175",
+   "salt": "-salt",
+   "hash": 0.8055462734900253
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-ez5di6-176",
+   "salt": "",
+   "hash": 0.9230421176653679
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-dqhoy5-177",
+   "salt": "variant",
+   "hash": 0.1543828183970723
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-1uswki-178",
+   "salt": "",
+   "hash": 0.8521821890026153
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-5dbne2-179",
+   "salt": "",
+   "hash": 0.8958481038721794
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-2znwq6-180",
+   "salt": "variant",
+   "hash": 0.46181765288747
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-akw9io-181",
+   "salt": "",
+   "hash": 0.9104205414813851
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-cnc9oz-182",
+   "salt": "-salt",
+   "hash": 0.9402263628676475
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-2jsqrb-183",
+   "salt": "variant",
+   "hash": 0.0430543745885073
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-e88rex-184",
+   "salt": "",
+   "hash": 0.12571641283894902
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-3o8zg9-185",
+   "salt": "",
+   "hash": 0.5295659891815698
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-bcx3wj-186",
+   "salt": "variant",
+   "hash": 0.16579132240486144
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-b3wjbp-187",
+   "salt": "",
+   "hash": 0.010975613826551017
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-6u3omi-188",
+   "salt": "",
+   "hash": 0.6752106962434898
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-gesrav-189",
+   "salt": "variant",
+   "hash": 0.547800122178761
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-b90k6j-190",
+   "salt": "",
+   "hash": 0.36312554247279194
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-btmi1u-191",
+   "salt": "",
+   "hash": 0.23084931570527445
+  },
+  {
+   "key": "beta-feature",
+   "distinct_id": "user-eumswj-192",
+   "salt": "variant",
+   "hash": 0.8978337454377359
+  },
+  {
+   "key": "new_checkout",
+   "distinct_id": "user-7kgj2c-193",
+   "salt": "",
+   "hash": 0.3170080874001628
+  },
+  {
+   "key": "a",
+   "distinct_id": "user-6ubn3s-194",
+   "salt": "",
+   "hash": 0.10098956265693396
+  },
+  {
+   "key": "Flag.With.Dots",
+   "distinct_id": "user-ggf7da-195",
+   "salt": "variant",
+   "hash": 0.8360249317186067
+  },
+  {
+   "key": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "distinct_id": "user-acamgp-196",
+   "salt": "-salt",
+   "hash": 0.4034850412082212
+  },
+  {
+   "key": "ünïcode-flag",
+   "distinct_id": "user-140hvf-197",
+   "salt": "",
+   "hash": 0.044366072654020136
+  },
+  {
+   "key": "holdout",
+   "distinct_id": "user-51wzqx-198",
+   "salt": "variant",
+   "hash": 0.6687554632093284
+  },
+  {
+   "key": "variant-test",
+   "distinct_id": "user-9181xf-199",
+   "salt": "",
+   "hash": 0.7771646991860497
+  }
+ ]
+}

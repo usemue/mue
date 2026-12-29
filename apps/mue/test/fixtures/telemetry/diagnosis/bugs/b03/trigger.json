@@ -1,0 +1,6 @@
+[
+  {
+    "label": "click Add A1",
+    "click": "[data-action=add][data-sku=A1]"
+  }
+]

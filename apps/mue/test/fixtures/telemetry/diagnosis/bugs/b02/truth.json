@@ -1,0 +1,8 @@
+{
+  "file": "src/orders.ts",
+  "function": "destinationLabel",
+  "line": 50,
+  "cause": "destinationLabel assumes every order that is not a pickup has a shipping address; digital orders (gift cards) have none, so `order.shipTo.city` throws.",
+  "stratum": "at_throw",
+  "depends": null
+}

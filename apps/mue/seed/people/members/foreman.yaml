@@ -1,0 +1,7 @@
+id: "{{id:foreman}}"
+name: Foreman
+kind: agent
+role: member
+teams: [agents, foreman]
+manager: "{{owner}}"
+steward: "{{owner}}"

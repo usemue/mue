@@ -1,0 +1,8 @@
+{
+  "file": "src/ui/views/product.ts",
+  "function": "priceBlock",
+  "line": 16,
+  "cause": "with compareAtPricing on, priceBlock computes the percentage off for every product, including those without a compare-at price, so percentOff reads `.amount` of undefined.",
+  "stratum": "upstream",
+  "depends": "flag"
+}

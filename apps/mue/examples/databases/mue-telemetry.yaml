@@ -1,0 +1,54 @@
+# Mue's own telemetry (ADR 0018) as a read-only database: `mue db-query mue-telemetry "select …"`.
+# Copy it to `databases/mue-telemetry.yaml` after the operator steps in docs/data.md, "Your own telemetry in SQL".
+title: Mue telemetry
+description: Errors, analytics, metrics, flags and feedback of every telemetry project, read-only. Raw event text reads ****; use `mue errors` and `mue analytics` for it.
+engine: postgres
+connection:
+  host: db.internal               # the host in MUE_DATABASE_URL
+  port: 5432                      # direct, not a pooler
+  database: postgres              # the database in MUE_DATABASE_URL
+  ssl: verify-full
+  admin_user: mue_dbadmin         # PlanetScale: mue_dbadmin.<branch id>, as in MUE_DATABASE_URL's user
+  admin_secret: mue-db-admin
+roles:
+  readers:
+    access: read
+    # Whoever is here reads every telemetry project, also those they may not read in Mue.
+    members: [role:owner]
+    # Every table but gates, keys (secrets) and ingest_batches.
+    tables:
+      - telemetry.analytics_actors_daily
+      - telemetry.analytics_actors_first
+      - telemetry.analytics_dau
+      - telemetry.analytics_events
+      - telemetry.analytics_hourly
+      - telemetry.analytics_rollup
+      - telemetry.db_statements
+      - telemetry.error_events
+      - telemetry.error_issue_hourly
+      - telemetry.error_issue_transitions
+      - telemetry.error_issue_users
+      - telemetry.error_issues
+      - telemetry.feature_flag_changes
+      - telemetry.feature_flags
+      - telemetry.feedback
+      - telemetry.ingest_drops
+      - telemetry.leader_jobs
+      - telemetry.metrics_minute
+      - telemetry.projects
+      - telemetry.release_fixes
+      - telemetry.releases
+      - telemetry.sourcemaps
+mask:
+  # What clients sent as they sent it (query results are not fenced), and what would undo a hash. In results Mue also
+  # blanks any column with one of these names, in every table: `feature_flags.payload` reads **** too.
+  columns:
+    - telemetry.analytics_events.props
+    - telemetry.error_events.frames_sym
+    - telemetry.error_events.payload
+    - telemetry.feedback.contact_hash
+    - telemetry.feedback.message
+    - telemetry.feedback.payload
+    - telemetry.feedback.url
+    - telemetry.projects.user_salt
+limits: { statement_timeout: 5s, max_rows: 1000 }

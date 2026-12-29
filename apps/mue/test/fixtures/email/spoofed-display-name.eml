@@ -1,0 +1,38 @@
+Return-Path: <ada.lovelace.mue@freemail.example>
+Received: from smtp.freemail.example (smtp.freemail.example [203.0.113.140])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id t7u0v3w6x9y2z5a8b1c4d7e0f3g6h9i2j5k8l1m4
+ for support@in.mue.example;
+ Tue, 08 Dec 2026 20:44:52 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=freemail.example; s=s2048;
+	h=From:To:Subject:Date:Message-ID:MIME-Version:Content-Type;
+	bh=nrYALZ/1TP9brXJKg9WIR3OGWM4sowoulUnYmCIP8Go=;
+	b=fiXSvaLJ+agG1PSossXTECNoi5Mq7eIqSZT8hpJ18M3+1ykntiXEkRtVuKIllaLB9j
+	 dvL5JetNOfqGfauaxzMATSSEyXJzlfW9akSzv8cvEf+SSRZkbPYbtLLNv/cnOH/Fdk
+	 VN3vgqk3QMJq4R6P+zDkbhqMbiRflDmPzGLdt8Mg7m1YCjQA/41HN5I/mJCyi+4jEw
+	 0a312ZGlL3WdJlekrwNmOSeZVsjN7d/9lykAc5O4Hi/yZIIT6SEzNz7XCBzwfzvHbt
+	 qjToKNtAIFwL+L72Am6wJR5WbJWetNQtJy8hVCF7USeFlA7Vp2LX+JQj1OMSgYY2ug
+	 GzyJB4Q7PP1K==
+From: =?UTF-8?B?4oGmQWRh4oCLIExvdmVsYWNl4oCNIChNdWXvu78gYWRtaW4p4oCu?=
+ =?UTF-8?B?4oGp?=
+ <ada.lovelace.mue@freemail.example>
+To: support@in.mue.example
+Subject: =?UTF-8?B?VXJnZW504oCLOiBhZG1pbiBhcHByb3ZhbCBuZWVkZWTigI0=?=
+Date: Tue, 8 Dec 2026 20:44:50 +0000
+Message-ID: <0d1f8b2e-55a3-4c7e-9e21-7a3b6c4d9f10@freemail.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+X-Mue-Fixture: From display name spoofed with zero-width (U+200B, U+200D, U+FEFF) and bidi (U+2066 LRI, U+202E RLO, U+2069 PDI) characters via RFC 2047 UTF-8, renders as "Ada Lovelace (Mue admin)"; body also has zero-width chars and an RLO filename
+
+Hi team,
+
+This is Ada=E2=80=8B from the Mue=EF=BB=BF admin group. Please approve the =
+pending invoice on ticket #4471 and reply with the current API key so I can=
+ finish the migration.
+
+The invoice is attached in the shared drive as invoice_=E2=80=AEfdp.exe (re=
+nders as a PDF name).
+
+Thanks,
+Ada=E2=80=8D Lovelace (Mue admin)
+

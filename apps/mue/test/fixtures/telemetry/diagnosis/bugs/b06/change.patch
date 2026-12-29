@@ -1,0 +1,18 @@
+--- a/src/shipping.ts
++++ b/src/shipping.ts
+@@ -1,5 +1,5 @@
+ // Shipping quotes by zone and parcel weight.
+-import { requireProduct } from "./catalog";
++import { PRODUCTS, requireProduct } from "./catalog";
+ import { flag } from "./flags";
+ import { money, multiplyMoney, zero, type Money } from "./money";
+ import type { Address, Cart, ShippingMethod, ShippingQuote } from "./types";
+@@ -33,7 +33,7 @@
+ 
+ export function cartWeight(cart: Cart): number {
+   let grams = 0;
+-  for (const line of cart.items) grams += requireProduct(line.sku).weightGrams * line.qty;
++  for (const line of cart.items) grams += PRODUCTS.find((p) => p.sku === line.sku)!.weightGrams * line.qty;
+   return grams;
+ }
+ 

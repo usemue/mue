@@ -1,0 +1,11 @@
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -47,7 +47,7 @@
+ }
+ 
+ export function destinationLabel(order: Order): string {
+-  return order.shipTo ? `${order.shipTo.city}, ${order.shipTo.region}` : order.method === "pickup" ? "Store pickup" : "Email delivery";
++  return order.method === "pickup" ? "Store pickup" : `${order.shipTo.city}, ${order.shipTo.region}`;
+ }
+ 
+ const STATUS_LABELS: Readonly<Record<OrderStatus, string>> = {

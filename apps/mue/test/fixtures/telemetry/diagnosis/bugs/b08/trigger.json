@@ -1,0 +1,6 @@
+[
+  {
+    "label": "goto #/account",
+    "goto": "#/account"
+  }
+]

@@ -1,0 +1,33 @@
+schema: 1
+id: "{{id:ch_review}}"
+title: Review
+extends: ../_agent.yaml
+process:
+  prompt: prompt.md
+  run: { adapter: t3code, workspace: monorepo, provider: codex, model: gpt-6.1-sol, effort: high }
+  exits:
+    approve:
+      kind: settle
+      summary: { required: true }
+      fields:
+        pr: { type: url, required: true }
+      create:
+        - id: merge
+          channel: ../merge
+          title: "Merge: {{thread.title}}"
+          body: optional
+    changes:
+      kind: settle
+      description: send concrete findings back to implementation
+      summary: { required: true }
+      create:
+        - id: fix
+          channel: ../implement
+          title: "Fix review findings: {{thread.title}}"
+          body: required
+    give_up:
+      kind: fail
+      reason: { required: true }
+access:
+  grants:
+    work: [member:codex]

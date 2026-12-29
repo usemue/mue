@@ -1,0 +1,6 @@
+schema: 1
+id: "{{id:ch_dev}}"
+title: Dev
+description: Software work, from implementation to merge.
+ops:
+  priority: 20000

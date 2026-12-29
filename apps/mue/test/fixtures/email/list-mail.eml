@@ -1,0 +1,62 @@
+Return-Path: <announce-bounces+support=in.mue.example@lists.vendor.example>
+Received: from mail.lists.vendor.example (mail.lists.vendor.example [192.0.2.41])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id h5i8j1k4l7m0n3o6p9q2r5s8t1u4v7w0x3y6z9a2
+ for support@in.mue.example;
+ Tue, 08 Dec 2026 09:00:27 +0000 (UTC)
+Received: from mail.lists.vendor.example (localhost [127.0.0.1])
+	by mail.lists.vendor.example (Postfix) with ESMTP id 8E2F41A0C7
+	for <support@in.mue.example>; Tue,  8 Dec 2026 09:00:26 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=lists.vendor.example; s=mm1;
+	h=from:from:reply-to:subject:subject:date:date:message-id:message-id:to:to:
+	 cc:mime-version:mime-version:content-type:content-type:list-id:list-unsubscribe;
+	bh=RtJupMm3CmQnEZpdgsTg1Gojd4/KLahsK9Rvk3ESOw6=;
+	b=OGqiVTinWkxXaMr9hqRMucefh0Hf1pyJiz6PY3gYX3bdt2Yn2EdEh/zA8N7qzl8Y7z
+	 jRrWsH/oK7T/VwjpI/qgpGDQ7RQWAX4AD6CCn5PLK1cipkA4bcio2G838gkbaxsfgL
+	 EkB/WfyAVbt37yGPa58vRJFx9nglFidGYq7hVasQR9hBGiES5RScBE9HdZq66tAQz+
+	 Q/xkDc2WFFk+W0anaklHwipipCgxNg26u6dibO8SsEFIsfC+iYAyAucxVP+g470Y4o
+	 zUmiZnX0OHL656yUi1t9l2AaKIwuGobS7w78rNz8ul+pguFxnIYUsYqBon4ymQXmUC
+	 bop/WBmR3r8o==
+Received: from news.vendor.example (news.vendor.example [192.0.2.17])
+	by mail.lists.vendor.example (Postfix) with ESMTPS id 1A2B3C4D5E
+	for <announce@lists.vendor.example>; Tue,  8 Dec 2026 09:00:21 +0000 (UTC)
+Date: Tue, 08 Dec 2026 09:00:19 +0000
+From: Vendor Updates <news@vendor.example>
+To: support@in.mue.example
+Subject: [Vendor Announce] Vendor 4.2 release notes
+Message-ID: <20261208090019.GA4471@news.vendor.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+Message-ID-Hash: 7YQ3K2XWZP4NLM5RB6TC7DVE8FGH9JKA
+X-Message-ID-Hash: 7YQ3K2XWZP4NLM5RB6TC7DVE8FGH9JKA
+X-MailFrom: news@vendor.example
+X-Mailman-Rule-Misses: dmarc-mitigation; no-senders; approved; emergency; loop; banned-address; member-moderation; nonmember-moderation; administrivia; implicit-dest; max-recipients; max-size; news-moderation; no-subject; digests; suspicious-header
+X-Mailman-Version: 3.3.9
+Precedence: list
+List-Id: Vendor product announcements <announce.lists.vendor.example>
+Archived-At: <https://lists.vendor.example/archives/list/announce@lists.vendor.example/message/7YQ3K2XWZP4NLM5RB6TC7DVE8FGH9JKA/>
+List-Archive: <https://lists.vendor.example/archives/list/announce@lists.vendor.example/>
+List-Help: <mailto:announce-request@lists.vendor.example?subject=help>
+List-Owner: <mailto:announce-owner@lists.vendor.example>
+List-Post: NO
+List-Subscribe: <mailto:announce-join@lists.vendor.example>
+List-Unsubscribe: <mailto:announce-leave@lists.vendor.example>,
+ <https://lists.vendor.example/mailman3/lists/announce.lists.vendor.example/>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+X-Mue-Fixture: Mailman 3 list post (personalized To: support@) with List-Id, List-Unsubscribe and Precedence: list
+
+Hello everyone,
+
+Vendor 4.2 ships today. Highlights:
+
+=E2=80=A2 Faster CSV exports (about 3=C3=97 on large accounts)
+=E2=80=A2 New webhook retry policy
+=E2=80=A2 Deprecated: the v1 /orders endpoint is removed on 2027-03-01
+
+Full notes: https://vendor.example/releases/4.2
+
+=E2=80=94 The Vendor team
+_______________________________________________
+Announce mailing list -- announce@lists.vendor.example
+To unsubscribe send an email to announce-leave@lists.vendor.example
+

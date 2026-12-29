@@ -1,0 +1,43 @@
+Return-Path: <bob@customer.example>
+Received: from st43p00im-zteg10063501.me.com (st43p00im-zteg10063501.me.com [17.58.63.180])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id n0o3p6q9r2s5t8u1v4w7x0y3z6a9b2c5d8e1f4g7
+ for sales@in.mue.example;
+ Tue, 08 Dec 2026 14:31:08 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=customer.example; s=sig1; t=1796740267;
+	h=From:Content-Type:Mime-Version:Subject:Message-Id:Date:To;
+	bh=sbaBbsq0iszyKk8QLccMLatf6vXvFXgPpVFSiiZzj+O=;
+	b=s6x/jjER076EXPoiWYBSSdu+rqQpv9xG2VR7aCzvoB+SGEsfDtVoxUURkAgi1SWuHH
+	 2hOr2uX853Y0Qmn4M1mg3Y0c7rV8cZUeJsQOdnhEdkORj4Yp0v7pd86Sn9EN5WvIrp
+	 GpfrToeVfjzQHsMtvVGyqHtdBSE66ClNZBltqRRQU4Mf2QDr0CDfZfgQfGwDOL/o6W
+	 gpW3m37QWhtaHk/Tm1w5i4xbeTs8Zriory0JvYzlFBr0XWd+9OFsXRyUNH8AoYvluq
+	 Og9sE6HsuFmbuuqDTamL+51mE6sjzyj/ZtSOoNQXl6aHbUEcJCkGEVWeieQ+wMmSpK
+	 ee1NlWVYCKZN==
+From: Bob Customer <bob@customer.example>
+Content-Type: text/plain;
+	charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+Mime-Version: 1.0 (Mac OS X Mail 16.0 \(3826.400.111\))
+Subject: Re: Your support request
+Message-Id: <3B7E2C91-0A4D-4F6B-8E15-9C2D7A1F0B63@customer.example>
+Date: Tue, 8 Dec 2026 09:31:05 -0500
+To: Mue Sales <sales@in.mue.example>
+In-Reply-To: <mue-out-1@mue.example>
+References: <mue-out-1@mue.example>
+X-Mailer: Apple Mail (2.3826.400.111)
+X-Mue-Fixture: reply sent To sales@ whose In-Reply-To/References point at <mue-out-1@mue.example>, which belongs to the support address (header matches must not cross channel addresses)
+
+Hi sales team =E2=80=94 following up on the support thread below: I'd like =
+a quote for 20 more Widget Pro units.
+
+Bob
+
+> On 7 Dec 2026, at 09:15, Mue Support <support@in.mue.example> wrote:
+>
+> Hi Bob,
+>
+> We've shipped a replacement unit. Tracking: 1Z999AA10123456784.
+>
+> Let us know when it arrives.
+>
+> =E2=80=94 Mue Support
+

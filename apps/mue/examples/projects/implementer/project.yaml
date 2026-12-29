@@ -1,0 +1,9 @@
+# A kind (ADR 0009): each request starts an instance of it, a child project with this lead, owned by whoever asked.
+# Being a kind is not in this file: make it one with `mue project-edit implementer --kind` (Make kind on its page).
+# Start an instance with `mue project-new --kind implementer --goal @request.md`, or Projects → New → Start from.
+title: Implementer
+goal: |
+  Turn each product request into shipped work, one instance per request.
+lead: claude
+lead_template: product-creation
+lead_channel: dev/leads

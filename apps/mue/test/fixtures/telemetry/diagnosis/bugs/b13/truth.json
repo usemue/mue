@@ -1,0 +1,8 @@
+{
+  "file": "src/router.ts",
+  "function": "parseQuery",
+  "line": 37,
+  "cause": "parseQuery returns undefined (a bare `return;`) when the hash has no query string, so `route.query` is undefined and the search page reads `q` from it.",
+  "stratum": "upstream",
+  "depends": null
+}

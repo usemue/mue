@@ -1,0 +1,19 @@
+schema: 1
+id: "{{id:ch_merge}}"
+title: Merge
+description: A person merges approved pull requests.
+process:
+  exits:
+    merged:
+      kind: settle
+      task: done
+      # In a project, the next eligible task starts in implement (nothing happens outside projects).
+      create:
+        - { id: next, channel: ../implement, from_task: next }
+      summary: { required: false }
+    rejected:
+      kind: fail
+      reason: { required: true }
+access:
+  grants:
+    work: [team:people]

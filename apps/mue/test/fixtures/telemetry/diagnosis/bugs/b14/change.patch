@@ -1,0 +1,11 @@
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -48,7 +48,7 @@
+   let merged = saved;
+   for (const line of guest.items) {
+     const existing = findLine(merged, line.sku);
+-    const qty = existing ? Math.max(existing.qty, line.qty) : line.qty;
++    const qty = Math.max(existing.qty, line.qty);
+     merged = upsertLine(merged, { ...line, qty });
+   }
+   return { ...merged, promo: guest.promo ?? saved.promo };

@@ -1,0 +1,8 @@
+schema: 1
+id: "{{id:ch_leads_admin}}"
+title: Lead of leads
+description: The meta project's lead thread, an admin lead of leads that sends work to the department leads in their own lead channels (ADR 0009). Restricted, so only owners and admins talk to it.
+process:
+  run: { adapter: t3code, workspace: monorepo, provider: codex, model: gpt-6.1-sol, effort: medium }
+access:
+  restricted: true

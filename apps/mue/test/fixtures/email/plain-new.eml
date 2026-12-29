@@ -1,0 +1,68 @@
+Return-Path: <bob@customer.example>
+Received: from mail.customer.example (mail.customer.example [198.51.100.23])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id k5l8m1n4o7p0q3r6s9t2u5v8w1x4y7z0a3b6c9d2
+ for support@in.mue.example;
+ Fri, 04 Dec 2026 17:03:12 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=customer.example; s=mail;
+	h=Content-Type:From:Subject:To:Content-Language:User-Agent:MIME-Version:Date:
+	 Message-ID;
+	bh=SiP+kTbQjOisJgjTcEcwqNMyRRwOHSxXZ9AIphlvcHq=;
+	b=vaQayLC2agI5XGpnwFbFxOvRZdCIf6JEwj4o28HBY9PHsFKep3Qpo7A9pNYiOy3l9t
+	 i1M5DLfRmTI2hBjR5l0wzp8C0/h5VWZJhjjjbPFnpQjNhRB0yV4Ta2q6Eg00D4hDVB
+	 2zCGN+jP3bUKESzljhpNl0m2wlATgxu6qIUWsE6QBRM9uvmkbrtKQbPqGFyciSQfeh
+	 5uKCzTS8tV/8rpV/365zY4fEEI3lqiTBm3P5d2KeoDK/VbezzXvlqjQ1Zgaw0CycwJ
+	 ofz6XwmDV9G9wqtVuzlDvo5R2Tk4zCrDAM7n+GrxJKER/gUT9vYrYfwwVt6DA2hwCc
+	 t4l4GTEy8wre==
+Received: from [192.168.0.12] (unknown [198.51.100.200])
+	by mail.customer.example (Postfix) with ESMTPSA id 1F2E3D4C5B
+	for <support@in.mue.example>; Fri,  4 Dec 2026 17:03:11 +0000 (UTC)
+Content-Type: multipart/mixed; boundary="------------mR4tZ8wQ1xV6cY3nB0pK7sJ2"
+Message-ID: <a9f3c1e2-4b5d-4e6f-8a7b-9c0d1e2f3a4b@customer.example>
+Date: Fri, 4 Dec 2026 12:03:09 -0500
+MIME-Version: 1.0
+User-Agent: Mozilla Thunderbird
+Content-Language: en-US
+To: support@in.mue.example
+From: Bob Customer <bob@customer.example>
+Subject: Help with my order
+X-Mue-Fixture: simple first contact from a new sender: text/plain body plus a small PDF and a small .txt attachment (Thunderbird multipart/mixed)
+
+This is a multi-part message in MIME format.
+--------------mR4tZ8wQ1xV6cY3nB0pK7sJ2
+Content-Type: text/plain; charset=UTF-8; format=flowed
+Content-Transfer-Encoding: 7bit
+
+Hello,
+
+One of the two units from order 10482 does not power on. I've attached
+the invoice and my notes. Could you help?
+
+Thanks,
+Bob
+
+--------------mR4tZ8wQ1xV6cY3nB0pK7sJ2
+Content-Type: application/pdf; name="order-10482.pdf"
+Content-Disposition: attachment; filename="order-10482.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4K
+ZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4K
+ZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAg
+MCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAw
+IFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA4MSA+PgpzdHJlYW0KQlQgL0Yx
+IDE4IFRmIDcyIDcyMCBUZCAoT3JkZXIgIzEwNDgyIC0gMiB4IFdpZGdldCBQcm8sIHNoaXBwZWQg
+MjAyNi0xMi0wMSkgVGogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250
+IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PgplbmRvYmoKeHJlZgowIDYK
+MDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAwNjQgMDAwMDAg
+biAKMDAwMDAwMDEyMSAwMDAwMCBuIAowMDAwMDAwMjQ3IDAwMDAwIG4gCjAwMDAwMDAzNzcgMDAw
+MDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0NDcKJSVF
+T0YK
+--------------mR4tZ8wQ1xV6cY3nB0pK7sJ2
+Content-Type: text/plain; charset=UTF-8; name="notes.txt"
+Content-Disposition: attachment; filename="notes.txt"
+Content-Transfer-Encoding: base64
+
+T3JkZXIgMTA0ODIKSXRlbXM6IDIgeCBXaWRnZXQgUHJvCkRlbGl2ZXJlZDogMjAyNi0xMi0wNApJ
+c3N1ZTogb25lIHVuaXQgZG9lcyBub3QgcG93ZXIgb24uCg==
+
+--------------mR4tZ8wQ1xV6cY3nB0pK7sJ2--

@@ -1,0 +1,5 @@
+process:
+  policy: [../../policies/repo.md]
+  max_loops: 3
+ops:
+  on_lost: hold

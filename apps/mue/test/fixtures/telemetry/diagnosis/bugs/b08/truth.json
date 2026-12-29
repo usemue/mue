@@ -1,0 +1,8 @@
+{
+  "file": "src/guards.ts",
+  "function": "redirectFor",
+  "line": 11,
+  "cause": "the sign-in guard redirects to `next` whenever the parameter is present instead of only when the visitor is already signed in, so a signed-out visit to a protected page bounces between it and /signin.",
+  "stratum": "control",
+  "depends": null
+}

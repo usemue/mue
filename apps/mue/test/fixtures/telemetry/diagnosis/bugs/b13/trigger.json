@@ -1,0 +1,6 @@
+[
+  {
+    "label": "click Search",
+    "click": "[data-action=go][data-to=\"#/search\"]"
+  }
+]

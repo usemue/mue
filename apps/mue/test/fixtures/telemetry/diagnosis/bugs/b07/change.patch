@@ -1,0 +1,11 @@
+--- a/src/promotions.ts
++++ b/src/promotions.ts
+@@ -70,7 +70,7 @@
+   const sub = subtotal(cart);
+   const check = checkPromo(cart.promo.code, sub);
+   if (!check.ok) return { ...cart, promo: null };
+-  return { ...cart, promo: { ...cart.promo, discount: promoDiscount(check.promo, sub) } };
++  return { ...cart, promo: check.promo };
+ }
+ 
+ export function removePromo(cart: Cart): Cart {

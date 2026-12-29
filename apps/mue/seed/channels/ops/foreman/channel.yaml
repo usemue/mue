@@ -1,0 +1,18 @@
+schema: 1
+id: "{{id:ch_foreman}}"
+title: Foreman
+description: Optional sweep. Uncomment the schedule to run it hourly.
+process:
+  prompt: prompt.md
+  run: { adapter: t3code, workspace: monorepo, provider: codex, model: gpt-6.1-sol, effort: low }
+  exits:
+    swept:
+      kind: settle
+      summary: { required: true }
+ops:
+  dispatch: auto
+  # schedules:
+  #   - { id: hourly, cron: "0 * * * *", tz: America/Toronto, title: "Foreman sweep {{date}}" }
+access:
+  grants:
+    work: [team:foreman]

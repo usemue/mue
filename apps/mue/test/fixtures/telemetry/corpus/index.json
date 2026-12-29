@@ -1,0 +1,246 @@
+{
+ "about": "B4/B5/B10 corpus: scripts/telemetry-corpus.ts, fixed seed; do not edit by hand",
+ "seed": 1297433905,
+ "events": [
+  {
+   "file": "01-js-browser-min.envelope",
+   "shape": "js-browser-min",
+   "platform": "javascript",
+   "envelope_bytes": 3868
+  },
+  {
+   "file": "02-js-node.envelope",
+   "shape": "js-node",
+   "platform": "node",
+   "envelope_bytes": 7217
+  },
+  {
+   "file": "03-python.envelope",
+   "shape": "python",
+   "platform": "python",
+   "envelope_bytes": 6425
+  },
+  {
+   "file": "04-jvm.envelope",
+   "shape": "jvm",
+   "platform": "java",
+   "envelope_bytes": 4144
+  },
+  {
+   "file": "05-go.envelope",
+   "shape": "go",
+   "platform": "go",
+   "envelope_bytes": 7916
+  },
+  {
+   "file": "06-rust.envelope",
+   "shape": "rust",
+   "platform": "native",
+   "envelope_bytes": 3496
+  },
+  {
+   "file": "07-js-browser-min.envelope",
+   "shape": "js-browser-min",
+   "platform": "javascript",
+   "envelope_bytes": 4223
+  },
+  {
+   "file": "08-js-node.envelope",
+   "shape": "js-node",
+   "platform": "node",
+   "envelope_bytes": 6099
+  },
+  {
+   "file": "09-python.envelope",
+   "shape": "python",
+   "platform": "python",
+   "envelope_bytes": 6500
+  },
+  {
+   "file": "10-jvm.envelope",
+   "shape": "jvm",
+   "platform": "java",
+   "envelope_bytes": 5358
+  },
+  {
+   "file": "11-go.envelope",
+   "shape": "go",
+   "platform": "go",
+   "envelope_bytes": 3004
+  },
+  {
+   "file": "12-rust.envelope",
+   "shape": "rust",
+   "platform": "native",
+   "envelope_bytes": 4681
+  },
+  {
+   "file": "13-js-browser-min.envelope",
+   "shape": "js-browser-min",
+   "platform": "javascript",
+   "envelope_bytes": 4277
+  },
+  {
+   "file": "14-js-node.envelope",
+   "shape": "js-node",
+   "platform": "node",
+   "envelope_bytes": 4829
+  },
+  {
+   "file": "15-python.envelope",
+   "shape": "python",
+   "platform": "python",
+   "envelope_bytes": 7551
+  },
+  {
+   "file": "16-jvm.envelope",
+   "shape": "jvm",
+   "platform": "java",
+   "envelope_bytes": 6787
+  },
+  {
+   "file": "17-go.envelope",
+   "shape": "go",
+   "platform": "go",
+   "envelope_bytes": 7895
+  },
+  {
+   "file": "18-rust.envelope",
+   "shape": "rust",
+   "platform": "native",
+   "envelope_bytes": 5224
+  },
+  {
+   "file": "19-js-browser-min.envelope",
+   "shape": "js-browser-min",
+   "platform": "javascript",
+   "envelope_bytes": 6109
+  },
+  {
+   "file": "20-js-node.envelope",
+   "shape": "js-node",
+   "platform": "node",
+   "envelope_bytes": 5877
+  },
+  {
+   "file": "21-python.envelope",
+   "shape": "python",
+   "platform": "python",
+   "envelope_bytes": 7299
+  },
+  {
+   "file": "22-jvm.envelope",
+   "shape": "jvm",
+   "platform": "java",
+   "envelope_bytes": 4504
+  },
+  {
+   "file": "23-go.envelope",
+   "shape": "go",
+   "platform": "go",
+   "envelope_bytes": 4710
+  },
+  {
+   "file": "24-rust.envelope",
+   "shape": "rust",
+   "platform": "native",
+   "envelope_bytes": 6736
+  },
+  {
+   "file": "25-js-browser-min.envelope",
+   "shape": "js-browser-min",
+   "platform": "javascript",
+   "envelope_bytes": 7750
+  },
+  {
+   "file": "26-js-node.envelope",
+   "shape": "js-node",
+   "platform": "node",
+   "envelope_bytes": 7759
+  },
+  {
+   "file": "27-python.envelope",
+   "shape": "python",
+   "platform": "python",
+   "envelope_bytes": 5293
+  },
+  {
+   "file": "28-jvm.envelope",
+   "shape": "jvm",
+   "platform": "java",
+   "envelope_bytes": 7336
+  },
+  {
+   "file": "29-go.envelope",
+   "shape": "go",
+   "platform": "go",
+   "envelope_bytes": 3671
+  },
+  {
+   "file": "30-rust.envelope",
+   "shape": "rust",
+   "platform": "native",
+   "envelope_bytes": 7307
+  },
+  {
+   "file": "31-js-browser-min.envelope",
+   "shape": "js-browser-min",
+   "platform": "javascript",
+   "envelope_bytes": 7410
+  },
+  {
+   "file": "32-js-node.envelope",
+   "shape": "js-node",
+   "platform": "node",
+   "envelope_bytes": 6424
+  },
+  {
+   "file": "33-python.envelope",
+   "shape": "python",
+   "platform": "python",
+   "envelope_bytes": 4294
+  },
+  {
+   "file": "34-jvm.envelope",
+   "shape": "jvm",
+   "platform": "java",
+   "envelope_bytes": 6840
+  },
+  {
+   "file": "35-go.envelope",
+   "shape": "go",
+   "platform": "go",
+   "envelope_bytes": 4557
+  },
+  {
+   "file": "36-rust.envelope",
+   "shape": "rust",
+   "platform": "native",
+   "envelope_bytes": 3794
+  },
+  {
+   "file": "37-js-browser-min.envelope",
+   "shape": "js-browser-min",
+   "platform": "javascript",
+   "envelope_bytes": 4949
+  },
+  {
+   "file": "38-js-node.envelope",
+   "shape": "js-node",
+   "platform": "node",
+   "envelope_bytes": 5847
+  },
+  {
+   "file": "39-python.envelope",
+   "shape": "python",
+   "platform": "python",
+   "envelope_bytes": 5968
+  },
+  {
+   "file": "40-jvm.envelope",
+   "shape": "jvm",
+   "platform": "java",
+   "envelope_bytes": 4810
+  }
+ ]
+}

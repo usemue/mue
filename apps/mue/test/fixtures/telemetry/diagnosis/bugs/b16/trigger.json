@@ -1,0 +1,6 @@
+[
+  {
+    "label": "click Pour-over Kettle",
+    "click": "[data-action=go][data-to=\"#/product/B2\"]"
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "file": "src/promotions.ts",
+  "function": "promoDiscount",
+  "line": 49,
+  "cause": "promoDiscount no longer caps an amount-off promo at the subtotal, so WELCOME5 on a cart under $5 trips the discount-exceeds-subtotal check.",
+  "stratum": "control",
+  "depends": null
+}

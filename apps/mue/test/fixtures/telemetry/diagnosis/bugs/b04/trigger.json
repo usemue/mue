@@ -1,0 +1,6 @@
+[
+  {
+    "label": "goto #/product/C2",
+    "goto": "#/product/C2"
+  }
+]

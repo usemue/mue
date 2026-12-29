@@ -1,0 +1,19 @@
+schema: 1
+id: "{{id:ch_scout}}"
+title: Scout
+description: Each weekday morning, look for work worth doing and propose it.
+process:
+  prompt: prompt.md
+  run: { adapter: t3code, workspace: monorepo, provider: codex, model: gpt-6.1-sol, effort: medium }
+  exits:
+    proposed:
+      kind: settle
+      summary: { required: true }
+      create:
+        - { id: ideas, channel: /people/decide, title: "Scout ideas: {{thread.title}}", body: required }
+    nothing:
+      kind: settle
+      summary: { required: true }
+# ops:
+#   schedules:
+#     - { id: weekday, cron: "0 8 * * 1-5", tz: America/Toronto, title: "Scout {{date}}" }

@@ -1,0 +1,11 @@
+--- a/src/format.ts
++++ b/src/format.ts
+@@ -38,7 +38,7 @@
+ }
+ 
+ export function initials(name: string): string {
+-  return name.trim().split(/\s+/).map((part) => part[0]!.toUpperCase()).join("").slice(0, 2);
++  return name.split(" ").map((part) => part[0]!.toUpperCase()).join("").slice(0, 2);
+ }
+ 
+ export function firstName(name: string): string {

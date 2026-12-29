@@ -1,0 +1,8 @@
+{
+  "file": "src/cart.ts",
+  "function": "setQty",
+  "line": 43,
+  "cause": "setQty rebuilds the changed line with `unitPrice: line.price`, a field cart lines do not have, so the line loses its unit price and pricing later reads `.amount` of undefined.",
+  "stratum": "upstream",
+  "depends": null
+}

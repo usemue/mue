@@ -1,0 +1,8 @@
+{
+  "file": "src/wishlist.ts",
+  "function": "wishFromRecord",
+  "line": 7,
+  "cause": "wishFromRecord reads `record.sku`, but wishlist records carry `product_sku`, so every saved item has an undefined SKU and the catalog lookup on the account page calls `.split` on undefined.",
+  "stratum": "upstream",
+  "depends": null
+}

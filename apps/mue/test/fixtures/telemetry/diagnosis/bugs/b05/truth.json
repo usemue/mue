@@ -1,0 +1,8 @@
+{
+  "file": "src/orders.ts",
+  "function": "orderFromRecord",
+  "line": 18,
+  "cause": "orderFromRecord only reads `record.lines`; schema-1 orders carry their lines in `items`, so those orders end up with `items` undefined and the order list reads `.length` of it.",
+  "stratum": "upstream",
+  "depends": null
+}

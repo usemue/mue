@@ -1,0 +1,11 @@
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -39,7 +39,7 @@
+ export function reserve(stock: Stock, sku: string, qty: number): Stock {
+   const level = stock[sku];
+   if (!level || qty <= 0) return stock;
+-  const free = level.onHand - level.reserved;
++  const free = level.reserved - level.onHand;
+   if (qty > free) throw new Error(`Not enough stock for ${sku}: ${qty} requested, ${free} free`);
+   return { ...stock, [sku]: { ...level, reserved: level.reserved + qty } };
+ }

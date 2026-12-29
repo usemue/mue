@@ -1,0 +1,8 @@
+{
+  "file": "src/cart.ts",
+  "function": "mergeCarts",
+  "line": 51,
+  "cause": "mergeCarts assumes every guest line already exists in the saved cart; for a SKU only in the guest cart `existing` is undefined and `existing.qty` throws during sign-in.",
+  "stratum": "at_throw",
+  "depends": "order"
+}

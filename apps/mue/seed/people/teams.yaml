@@ -1,0 +1,4 @@
+teams:
+  agents: { title: Agents }
+  foreman: { title: Foreman }
+  people: { title: People }

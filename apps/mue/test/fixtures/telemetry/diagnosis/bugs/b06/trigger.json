@@ -1,0 +1,22 @@
+[
+  {
+    "label": "goto #/signin",
+    "goto": "#/signin"
+  },
+  {
+    "label": "click Sign in as Ana Lima",
+    "click": "[data-action=sign-in][data-user=u1]"
+  },
+  {
+    "label": "goto #/product/T2",
+    "goto": "#/product/T2"
+  },
+  {
+    "label": "click Add T2-M",
+    "click": "[data-action=add][data-sku=T2-M]"
+  },
+  {
+    "label": "goto #/checkout",
+    "goto": "#/checkout"
+  }
+]

@@ -1,0 +1,11 @@
+--- a/src/ui/views/product.ts
++++ b/src/ui/views/product.ts
+@@ -34,7 +34,7 @@
+ function reviewsBlock(set: ReviewSet | undefined): string {
+   if (!set) return `<section class="reviews"><h2>Reviews</h2><p class="muted">Loading reviews…</p></section>`;
+   const top = set.items[0];
+-  const highlight = flag("reviewSnippets") && top ? `<blockquote class="highlight">“${escapeHtml(snippet(top.body))}” — ${escapeHtml(top.author)}</blockquote>` : "";
++  const highlight = flag("reviewSnippets") ? `<blockquote class="highlight">“${escapeHtml(snippet(top.body))}” — ${escapeHtml(top.author)}</blockquote>` : "";
+   const items = list(
+     set.items,
+     (r) => `<strong>${stars(r.rating)} ${escapeHtml(r.title)}</strong> <span class="muted">by ${escapeHtml(r.author)}</span><p>${escapeHtml(r.body)}</p>`,

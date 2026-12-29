@@ -1,0 +1,9 @@
+schema: 1
+id: "{{id:ch_routines}}"
+title: Routines
+description: Saved workflows on a schedule. Each schedule is off until you uncomment it (they spend tokens).
+ops:
+  priority: 25000
+access:
+  grants:
+    work: [member:codex]

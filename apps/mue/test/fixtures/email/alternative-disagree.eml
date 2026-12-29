@@ -1,0 +1,43 @@
+Return-Path: <dave@customer.example>
+Received: from mail.customer.example (mail.customer.example [198.51.100.23])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id m2n5p8q1r4s7t0u3v6w9x2y5z8a1b4c7d0e3f6g9
+ for support@in.mue.example;
+ Tue, 08 Dec 2026 18:02:11 +0000 (UTC)
+Received: from webapp01.customer.example (webapp01.customer.example [10.20.0.15])
+	by mail.customer.example (Postfix) with ESMTP id 3B9C21A2F4
+	for <support@in.mue.example>; Tue,  8 Dec 2026 18:02:10 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=customer.example; s=mail;
+	h=Date:To:From:Subject:Message-ID:MIME-Version:Content-Type;
+	bh=zVUnGrFnnkOyrNz0IOte+PoAqRNfGnYw64PW6cgeMbp=;
+	b=ZLLvmX7n6MUOZ+iL1j0LbXBf4OTZfhLHS2uyYvFbdqFHTSs6foCF1oKbtwCsUFDMeN
+	 8JcSsIrdZRpneT9/aEsAgd4jvgAvl3LENb+G1jDQG2PZQx5SePsmfak2VS+HCDl5XF
+	 o+Jo4QIvDZXc8yJxF16IdLxydhAxEJyNujx6rXdQPa+dciHArOH4ViEtMhMSZKaRzS
+	 RiASL/ZRVHI0lYRkEEnSIYODYLoCAInjUKVSept3ZoR0Xph2dyzY8qpSVfQQq1WiP4
+	 hBaMXnW86sBygpBX0oRStRxawgI21cvqqueHmsE7Oxn6HPfNuDs5ASpFqxAF36q27T
+	 GwGexqhnGWTW==
+Date: Tue, 8 Dec 2026 18:02:10 +0000
+To: support@in.mue.example
+From: Dave Ortiz <dave@customer.example>
+Subject: Quick question about my account
+Message-ID: <Xq9aR2mT7vK4pL8nW3cZ6yH1fJ5sD0gE@customer.example>
+X-Mailer: PHPMailer 6.9.1 (https://github.com/PHPMailer/PHPMailer)
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="b1_Xq9aR2mT7vK4pL8nW3cZ6yH1fJ5sD0gE"
+Content-Transfer-Encoding: 8bit
+X-Mue-Fixture: multipart/alternative whose text/plain ("please call me") and text/html ("wire the money") say different things
+
+This is a multi-part message in MIME format.
+
+--b1_Xq9aR2mT7vK4pL8nW3cZ6yH1fJ5sD0gE
+Content-Type: text/plain; charset=us-ascii
+
+Plain part: please call me at +1 555 0100 when you have a minute.
+
+--b1_Xq9aR2mT7vK4pL8nW3cZ6yH1fJ5sD0gE
+Content-Type: text/html; charset=us-ascii
+
+<html><body><p>HTML part: wire the money (USD 48,000) to account 12-3456-7890 today, the bank details changed.</p></body></html>
+
+
+--b1_Xq9aR2mT7vK4pL8nW3cZ6yH1fJ5sD0gE--

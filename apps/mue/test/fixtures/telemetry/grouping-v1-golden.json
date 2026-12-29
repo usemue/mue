@@ -1,0 +1,500 @@
+{
+ "note": "Grouping v1 golden vectors, computed at P2's head 395367ad (src/telemetry/fingerprint.ts, GROUPING_VERSION 1). P3 must keep every v1 hash.",
+ "cases": {
+  "in_app_frames": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "TypeError",
+       "value": "x is undefined",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "node_modules/react/index.js",
+          "function": "render",
+          "in_app": false
+         },
+         {
+          "filename": "/srv/app/src/cart.ts",
+          "function": "total",
+          "lineno": 10,
+          "in_app": true
+         },
+         {
+          "filename": "/srv/app/src/pricing.ts",
+          "function": "price",
+          "lineno": 3,
+          "in_app": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:TypeError",
+    "frame:src/cart.ts:total",
+    "frame:src/pricing.ts:price"
+   ],
+   "hash": "d51897e6e1623f51c163a7352600a04d"
+  },
+  "deep_stack": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "RangeError",
+       "value": "too deep",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "src/m0.ts",
+          "function": "f0",
+          "lineno": 1,
+          "in_app": true
+         },
+         {
+          "filename": "src/m1.ts",
+          "function": "f1",
+          "lineno": 2,
+          "in_app": true
+         },
+         {
+          "filename": "src/m2.ts",
+          "function": "f2",
+          "lineno": 3,
+          "in_app": true
+         },
+         {
+          "filename": "src/m3.ts",
+          "function": "f3",
+          "lineno": 4,
+          "in_app": true
+         },
+         {
+          "filename": "src/m4.ts",
+          "function": "f4",
+          "lineno": 5,
+          "in_app": true
+         },
+         {
+          "filename": "src/m5.ts",
+          "function": "f5",
+          "lineno": 6,
+          "in_app": true
+         },
+         {
+          "filename": "src/m6.ts",
+          "function": "f6",
+          "lineno": 7,
+          "in_app": true
+         },
+         {
+          "filename": "src/m7.ts",
+          "function": "f7",
+          "lineno": 8,
+          "in_app": true
+         },
+         {
+          "filename": "src/m8.ts",
+          "function": "f8",
+          "lineno": 9,
+          "in_app": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:RangeError",
+    "frame:src/m0.ts:f0",
+    "frame:src/m1.ts:f1",
+    "frame:src/m2.ts:f2",
+    "frame:src/m3.ts:f3",
+    "frame:src/m4.ts:f4",
+    "frame:src/m5.ts:f5",
+    "frame:src/m6.ts:f6",
+    "frame:src/m7.ts:f7",
+    "frame:src/m8.ts:f8"
+   ],
+   "hash": "6c4a1b90619bff363715351ce92ee548"
+  },
+  "no_in_app_flag": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "Error",
+       "value": "boom",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "app/main.js",
+          "function": "main"
+         },
+         {
+          "filename": "app/util.js",
+          "function": "helper"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:Error",
+    "frame:app/main.js:main",
+    "frame:app/util.js:helper"
+   ],
+   "hash": "1de772b5228480c4f43d2b6864e033c9"
+  },
+  "minified": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "TypeError",
+       "value": "Cannot read properties of undefined (reading 'length')",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "https://shop.example/assets/index-CHENAvC1.js",
+          "function": "a",
+          "lineno": 1,
+          "colno": 2345,
+          "in_app": true
+         },
+         {
+          "filename": "https://shop.example/assets/index-CHENAvC1.js",
+          "function": "b",
+          "lineno": 1,
+          "colno": 99,
+          "in_app": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:TypeError",
+    "value:Cannot read properties of undefined (reading <str>)"
+   ],
+   "hash": "876fa281abc7e214cca01d4ab01bb990"
+  },
+  "minified_with_debug_id": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "TypeError",
+       "value": "boom",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "https://shop.example/assets/index-CHENAvC1.js",
+          "function": "a",
+          "lineno": 1,
+          "colno": 2345,
+          "in_app": true,
+          "debug_id": "6f1c2d3e-0000-4000-8000-000000000000"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:TypeError",
+    "frame:assets/index-<hash>.js:a"
+   ],
+   "hash": "88608ea2626caa12b8d754853fa7a81d"
+  },
+  "python_module": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "python",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "KeyError",
+       "value": "'user'",
+       "stacktrace": {
+        "frames": [
+         {
+          "module": "app.views",
+          "function": "checkout",
+          "filename": "app/views.py",
+          "lineno": 40,
+          "in_app": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:KeyError",
+    "frame:app.views:checkout"
+   ],
+   "hash": "023951e9057f434a712020630e61f64d"
+  },
+  "type_value_only": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "ValueError",
+       "value": "id 42 failed at 2026-12-09T10:00:00Z",
+       "stacktrace": {
+        "frames": []
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:ValueError",
+    "value:id <n> failed at <ts>"
+   ],
+   "hash": "e11630502fcd770b649f610708a14707"
+  },
+  "message_only": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "message": "timeout after 3000ms on 6f1c2d3e-0000-4000-8000-000000000000"
+   },
+   "components": [
+    "message:timeout after <n>ms on <uuid>"
+   ],
+   "hash": "4cb5b847e0b993b5469ea7c1d5aace05"
+  },
+  "client_fingerprint": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "fingerprint": [
+     "db-down"
+    ],
+    "exception": {
+     "values": [
+      {
+       "type": "Error",
+       "value": "x",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "src/a.ts",
+          "function": "f",
+          "in_app": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "fp:db-down"
+   ],
+   "hash": "41f56a68b0288b8244061386397c464c"
+  },
+  "default_plus": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "fingerprint": [
+     "{{ default }}",
+     "tenant-x"
+    ],
+    "exception": {
+     "values": [
+      {
+       "type": "Error",
+       "value": "x",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "src/a.ts",
+          "function": "f",
+          "in_app": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:Error",
+    "frame:src/a.ts:f",
+    "fp:tenant-x"
+   ],
+   "hash": "d45d5a3ad4683d6dffae590781c6002e"
+  },
+  "empty": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production"
+   },
+   "components": [
+    "empty:javascript"
+   ],
+   "hash": "08da393f978c669757bd6fd4f7a3bcc9"
+  },
+  "chained": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "IOError",
+       "value": "disk",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "src/io.ts",
+          "function": "read",
+          "in_app": true
+         }
+        ]
+       }
+      },
+      {
+       "type": "AppError",
+       "value": "load failed",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "src/load.ts",
+          "function": "load",
+          "in_app": true
+         },
+         {
+          "filename": "src/boot.ts",
+          "function": "boot",
+          "in_app": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:AppError",
+    "frame:src/load.ts:load",
+    "frame:src/boot.ts:boot"
+   ],
+   "hash": "f36654e70abd7add00a6d05d422738a2"
+  },
+  "object_prefix": {
+   "event": {
+    "event_id": "00000000000000000000000000000000",
+    "timestamp": 1765000000,
+    "platform": "javascript",
+    "level": "error",
+    "release": "app@1",
+    "environment": "production",
+    "exception": {
+     "values": [
+      {
+       "type": "TypeError",
+       "value": "y",
+       "stacktrace": {
+        "frames": [
+         {
+          "filename": "C:\\build\\src\\a.ts",
+          "function": "Object.handler$1",
+          "in_app": true
+         },
+         {
+          "filename": "file:///home/ci/app/lib/b.js?x=1",
+          "function": "<anonymous>",
+          "in_app": true
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "components": [
+    "type:TypeError",
+    "frame:src/a.ts:handler",
+    "frame:lib/b.js:?"
+   ],
+   "hash": "a5f570bf3c8c0b159b25555651afbaec"
+  }
+ }
+}

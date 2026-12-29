@@ -1,0 +1,15 @@
+# Dependency updates. A pull request it opens is applied like any other: see CONTRIBUTING.md.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: bun
+    directories: [/apps/mue, /apps/mue-voice]
+    schedule: { interval: weekly }
+    groups: { minor: { update-types: [minor, patch] } }
+  - package-ecosystem: gradle
+    directory: /apps/mue-phone/android
+    schedule: { interval: weekly }
+    groups: { minor: { update-types: [minor, patch] } }

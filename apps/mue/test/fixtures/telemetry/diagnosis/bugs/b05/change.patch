@@ -1,0 +1,11 @@
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -15,7 +15,7 @@
+ }
+ 
+ export function orderFromRecord(record: OrderRecord): Order {
+-  const items = record.schema === 1 ? legacyLines(record) : (record.lines ?? []).map((l) => lineFromRecord(l, record.currency));
++  const items = record.lines?.map((l) => lineFromRecord(l, record.currency));
+   const order: Order = {
+     id: record.id,
+     placedAt: Date.parse(record.placed_at),

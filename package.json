@@ -1,0 +1,12 @@
+{
+  "name": "mue",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "bun": ">=1.3.3"
+  },
+  "scripts": {
+    "postinstall": "bun install --cwd apps/mue --frozen-lockfile && bun install --cwd apps/mue-voice --frozen-lockfile",
+    "check": "bun run --cwd apps/mue check && bun run --cwd apps/mue-voice check && bun test --timeout 30000 $(find . -name '*.test.ts' -not -path '*/node_modules/*' -not -path './apps/mue/*' -not -path './apps/mue-voice/*')"
+  }
+}

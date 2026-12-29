@@ -1,0 +1,11 @@
+--- a/src/router.ts
++++ b/src/router.ts
+@@ -34,7 +34,7 @@
+ export const MAX_REDIRECTS = 5;
+ 
+ export function parseQuery(search: string | undefined): Record<string, string> {
+-  if (!search) return {};
++  if (!search) return;
+   const query: Record<string, string> = {};
+   for (const pair of search.split("&")) {
+     if (pair === "") continue;

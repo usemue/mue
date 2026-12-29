@@ -1,0 +1,62 @@
+Return-Path: <bob@customer.example>
+Received: from NAM10-DM6-obe.outbound.protection.outlook.com (NAM10-DM6-obe.outbound.protection.outlook.com [40.107.93.74])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id a8b1c4d7e0f3g6h9i2j5k8l1m4n7o0p3q6r9s2t5
+ for support@in.mue.example;
+ Mon, 07 Dec 2026 14:15:09 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=customer.example; s=selector1;
+ h=From:Date:Subject:Message-ID:Content-Type:MIME-Version:X-MS-Exchange-SenderADCheck;
+ bh=NDeiAqjTooBioPI+XUKvwBm0pwFMzyiVLfGuzLjToT4=;
+ b=DHTUN7qRphUCHs76JnjmYG5q8q2JHxcXMoZZ1DksShPicoZVlYU7y8dpOGU8ByKjSQ
+  k8Hr/ijYb2X0Nn3o1fVwnjLZ2AMIcr7zjOujc8hN66dm5Imm7R5E/6pbneM9fUIEyp
+  /XNTwVYeW1O4T/KTg3FwgMvoi6RQSk7qEpSVONyw874x959t7ApjdfFniiE+TbSdwN
+  Z+w7aDg3FjHeRLPRbSzdhA7I02yo6WQN+OLu3bXd1yIsF9701Kh+i2CfYC3gNP1/As
+  v5xe9I78mQo5d5bxkyTWeUU1NXlhya9LxUZA+GCHLPoWwyIYbfr7S7bj77hs8nSoeQ
+  +8/3J1I8qpPm==
+Received: from PH7PR11MB6417.namprd11.prod.outlook.com (2603:10b6:510:1f8::12)
+ by PH7PR11MB6417.namprd11.prod.outlook.com with Microsoft SMTP Server
+ (version=TLS1_2, cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id
+ 15.20.8293.19; Mon, 7 Dec 2026 14:15:08 +0000
+From: Bob Customer <bob@customer.example>
+To: Mue Support <support@in.mue.example>
+Subject: Automatic reply: Your support request
+Thread-Topic: Your support request
+Thread-Index: AdtJm1a2b3c4d5e6f7g8h9i0j1k2lA==
+Date: Mon, 7 Dec 2026 14:15:08 +0000
+Message-ID:
+ <PH7PR11MB6417B9C0D1E2F3A4B5C6D7E8F9A0B@PH7PR11MB6417.namprd11.prod.outlook.com>
+References: <mue-out-1@mue.example>
+In-Reply-To: <mue-out-1@mue.example>
+Auto-Submitted: auto-replied
+X-Autoreply: yes
+X-Auto-Response-Suppress: All
+X-MS-Exchange-Inbox-Rules-Loop: bob@customer.example
+X-MS-Has-Attach:
+X-MS-TNEF-Correlator:
+X-MS-Exchange-Organization-AutoResponse: OOF
+Content-Language: en-US
+Content-Type: multipart/alternative; boundary="_000_PH7PR11MB6417B9C0D1E2F3A4B5C6D7E8F9A0BPH7PR11MB6417namp_"
+MIME-Version: 1.0
+X-Mue-Fixture: Outlook out-of-office auto-reply (Auto-Submitted: auto-replied, X-Autoreply: yes, "Automatic reply:" subject) to <mue-out-1@mue.example>
+
+--_000_PH7PR11MB6417B9C0D1E2F3A4B5C6D7E8F9A0BPH7PR11MB6417namp_
+Content-Type: text/plain; charset="us-ascii"
+Content-Transfer-Encoding: quoted-printable
+
+I am out of the office until Monday, December 14 with limited access to ema=
+il.
+
+For urgent order questions please contact orders@customer.example.
+
+Bob
+
+--_000_PH7PR11MB6417B9C0D1E2F3A4B5C6D7E8F9A0BPH7PR11MB6417namp_
+Content-Type: text/html; charset="us-ascii"
+Content-Transfer-Encoding: quoted-printable
+
+<html><head><meta http-equiv=3D"Content-Type" content=3D"text/html; charset=
+=3Dus-ascii"></head><body><div><p>I am out of the office until Monday, Dece=
+mber 14 with limited access to email.</p><p>For urgent order questions plea=
+se contact <a href=3D"mailto:orders@customer.example">orders@customer.examp=
+le</a>.</p><p>Bob</p></div></body></html>
+
+--_000_PH7PR11MB6417B9C0D1E2F3A4B5C6D7E8F9A0BPH7PR11MB6417namp_--

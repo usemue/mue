@@ -1,0 +1,8 @@
+# A department project (ADR 0009): its lead lives in Dev's own lead channel and reports to the meta project's lead.
+title: Dev delivery
+goal: |
+  Ship Dev's open work in order: implementation, review and merge, one change at a time.
+lead: claude
+lead_template: technical
+lead_channel: dev/leads
+parent: meta

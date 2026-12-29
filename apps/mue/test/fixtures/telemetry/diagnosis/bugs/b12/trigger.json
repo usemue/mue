@@ -1,0 +1,10 @@
+[
+  {
+    "label": "goto #/search",
+    "goto": "#/search"
+  },
+  {
+    "label": "click Sort by Rating",
+    "click": "[data-action=sort][data-key=rating]"
+  }
+]

@@ -1,0 +1,11 @@
+--- a/src/guards.ts
++++ b/src/guards.ts
+@@ -8,7 +8,7 @@
+   if (SIGNED_IN_ONLY.has(route.name) && !state.user) {
+     return `/signin?next=${encodeURIComponent(route.path)}`;
+   }
+-  if (route.name === "signin" && state.user) return route.query["next"] ?? "/account";
++  if (route.name === "signin" && route.query["next"]) return route.query["next"];
+   if (route.name === "checkout" && state.cart.items.length === 0) return "/cart";
+   return null;
+ }

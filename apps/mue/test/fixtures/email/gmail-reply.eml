@@ -1,0 +1,84 @@
+Return-Path: <bob@customer.example>
+Received: from mail-wr1-f41.google.com (mail-wr1-f41.google.com [209.85.221.41])
+ by inbound-smtp.us-east-1.amazonaws.com with SMTP id q1v7k3m0d9s2h8p4t6a5c0e1f2g3h4i5j6k7l8m9
+ for support@in.mue.example;
+ Mon, 07 Dec 2026 15:42:18 +0000 (UTC)
+Received: by mail-wr1-f41.google.com with SMTP id ffacd0b85a97d-3a4f71ec5b2so1183562f8f.2
+        for <support@in.mue.example>; Mon, 07 Dec 2026 07:42:17 -0800 (PST)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=customer-example.20230601.gappssmtp.com; s=20230601; t=1796658137;
+        h=to:subject:message-id:date:from:in-reply-to:references:mime-version
+         :from:to:cc:subject:date:message-id:reply-to;
+        bh=ODJXpiMljy6gGQ0LjTXk+r7Xoi11j/GX+JE1U0BcmTD=;
+        b=TG+f5bnmZkzH76Z/T3OoZhCQkQNeP+Cogt1+kfA08/qLZj45P9QRXXmfjrq32Ky46B
+         9qClv4/N7e29tlveki4wfZ9V5sn8TRcJTXDUISaAD3q5UfSceza2GXPIf6L4UWv2+b
+         YI5AJuYZy3VkLIWeAgaJQOtD034X5XslMDPxX5oA+4UGEs2pErxoOTn0UOI4vCHA9Q
+         LDqQnHZW1a9yN8VI79OMJ+Z4a8KswMwNqNPQPIwxbnI9CPyWV6d3B7624J1Q1j1wUD
+         Rl2clDbChkjST+o3vJAmiPag3Kvufms6WjX6DMviMutI5qGRcwCCGhrDIZco8r+Nty
+         NuJaSIS3gmGo==
+X-Google-DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed;
+        d=1e100.net; s=20230601; t=1796658137; x=1797262937;
+        h=to:subject:message-id:date:from:in-reply-to:references:mime-version
+         :x-gm-message-state:from:to:cc:subject:date:message-id:reply-to;
+        bh=ODJXpiMljy6gGQ0LjTXk+r7Xoi11j/GX+JE1U0BcmTD=;
+        b=bL9OFG0PDlKv6UbDp9B4Sr2LA06avOWjd2IA2CdzlHuzRMioNBOAfRSmXofJI0q3BD
+         CkAQ7dt36W/HJZyF8n8AGt4s+Zt7NOygHJIo/Op58Y3zH6s4iLwAyqD8R7cN1S8qlw
+         pxjY4Ovz9K4QLUzGjnnIEjlsphe4r6BO2IddW58gTfy2vhv57gRzlJmD8qKn0qz7te
+         Ov95UHURVhsj4AR7aHGsN9BvnPEbFQMg4hEeueKF7aWcNmYqQFgmrp7NKUDwqt5a7V
+         L5moaqUrzB5/WiT+WuIb6oUEc0CkzzxuTp5Pu1wS/BmidzO7bQJ/507ySUmfYQ7RUL
+         +vmN6/VeT/EQ==
+X-Gm-Message-State: AOJu0YwnLsmTHyWroTWp50rDERB8r8YNlr90AQc7Pho5aVWWr3EoVpaIfsysC5f9AQS
+X-Google-Smtp-Source: AGHT+IF81RKdxA7biciaisCBRnQ8zDz4KD6TUc+Z8Vi+Y118qE6oh7ynWN/
+X-Received: by 2002:a05:6000:1f8c:b0:3a3:6b0c:a4e1 with SMTP id
+ ffacd0b85a97d-3a4f7c1d2e3mr4412871f8f.31.1796658137412; Mon, 07 Dec 2026
+ 07:42:17 -0800 (PST)
+MIME-Version: 1.0
+References: <mue-out-1@mue.example>
+In-Reply-To: <mue-out-1@mue.example>
+From: Bob Customer <bob@customer.example>
+Date: Mon, 7 Dec 2026 10:42:05 -0500
+X-Gm-Features: AX0GCFtwgPpiUpEXtIM+TclZN8D+vioZHfBHdgx7yEJiIGh
+Message-ID: <CAFh3k9QpZ7wL2mXc0Hn8RkS1tVqYb4dJ6eNw5uA3gT_xP7oKfA@mail.gmail.com>
+Subject: Re: Your support request
+To: Mue Support <support@in.mue.example>
+Content-Type: multipart/alternative; boundary="000000000000a1b2c3061f8e9d4b"
+X-Mue-Fixture: Gmail (Workspace) reply to <mue-out-1@mue.example> via In-Reply-To + References; multipart/alternative text+html with quoted history ("On Mon, ... wrote:" + > lines, gmail_quote div)
+
+--000000000000a1b2c3061f8e9d4b
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+Thanks =E2=80=94 the replacement arrived this morning and it works. One mor=
+e question: can I change the delivery address for next month=E2=80=99s orde=
+r?
+
+Bob
+
+On Mon, Dec 7, 2026 at 9:15=E2=80=AFAM Mue Support <support@in.mue.example>=
+ wrote:
+
+> Hi Bob,
+>
+> We've shipped a replacement unit. Tracking: 1Z999AA10123456784.
+>
+> Let us know when it arrives.
+>
+> =E2=80=94 Mue Support
+>
+
+--000000000000a1b2c3061f8e9d4b
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<div dir=3D"ltr"><div>Thanks =E2=80=94 the replacement arrived this morning=
+ and it works. One more question: can I change the delivery address for nex=
+t month=E2=80=99s order?</div><div><br></div><div>Bob</div></div><br><div c=
+lass=3D"gmail_quote gmail_quote_container"><div dir=3D"ltr" class=3D"gmail_=
+attr">On Mon, Dec 7, 2026 at 9:15=E2=80=AFAM Mue Support &lt;<a href=3D"mai=
+lto:support@in.mue.example">support@in.mue.example</a>&gt; wrote:<br></div>=
+<blockquote class=3D"gmail_quote" style=3D"margin:0px 0px 0px 0.8ex;border-=
+left:1px solid rgb(204,204,204);padding-left:1ex"><div>Hi Bob,</div><div><b=
+r></div><div>We've shipped a replacement unit. Tracking: 1Z999AA10123456784=
+.</div><div><br></div><div>Let us know when it arrives.</div><div><br></div=
+><div>=E2=80=94 Mue Support</div></blockquote></div>
+
+--000000000000a1b2c3061f8e9d4b--

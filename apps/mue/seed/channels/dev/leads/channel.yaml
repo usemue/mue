@@ -1,0 +1,6 @@
+schema: 1
+id: "{{id:ch_dev_leads}}"
+title: Dev leads
+description: The lead threads of Dev's projects (ADR 0009). Whoever may post here talks to them; nothing is dispatched here.
+process:
+  run: { adapter: t3code, workspace: monorepo, provider: claudeAgent, model: claude-opus-5-5, effort: medium }

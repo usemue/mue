@@ -1,0 +1,11 @@
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -40,7 +40,7 @@
+ export function setQty(cart: Cart, sku: string, qty: number): Cart {
+   if (qty <= 0) return removeItem(cart, sku);
+   const clamped = Math.min(MAX_LINE_QTY, Math.floor(qty));
+-  return { ...cart, items: cart.items.map((line) => (line.sku === sku ? { ...line, qty: clamped } : line)) };
++  return { ...cart, items: cart.items.map((line) => (line.sku === sku ? { sku, qty: clamped, unitPrice: line.price } : line)) };
+ }
+ 
+ /** On sign-in, lines added as a guest join the saved cart; for a SKU in both, the larger quantity wins. */

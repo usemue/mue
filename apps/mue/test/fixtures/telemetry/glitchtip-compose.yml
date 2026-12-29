@@ -1,0 +1,40 @@
+# B10 baseline: GlitchTip (MIT) on this box, fed B4's and B5's arm A traffic by scripts/telemetry-bench.ts. Images
+# pinned by tag. GlitchTip 7 is one process serving HTTP and consuming its task queue; with VALKEY_URL empty the queue
+# and cache live in Postgres. DEBUG + GLITCHTIP_BOOTSTRAP_DEV create a user, an organisation, a team and an API token
+# (the bench's way in; never for production). The bench runs it as its own compose project and tears it down.
+#   GLITCHTIP_PORT=<free port> docker compose -p <project> -f glitchtip-compose.yml up -d --wait
+services:
+  postgres:
+    image: postgres:17.10-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/postgresql/data
+  glitchtip:
+    image: glitchtip/glitchtip:7.0.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/postgres
+      VALKEY_URL: ""
+      SECRET_KEY: mue-bench-not-a-secret
+      PORT: "8000"
+      DEBUG: "true"
+      GLITCHTIP_BOOTSTRAP_DEV: "true"
+      ENABLE_ORGANIZATION_CREATION: "true"
+      EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+      GLITCHTIP_DOMAIN: http://127.0.0.1:${GLITCHTIP_PORT:-8000}
+    command: ./bin/start.sh
+    ports:
+      - "127.0.0.1:${GLITCHTIP_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/_health/')"]
+      interval: 3s
+      timeout: 5s
+      retries: 60

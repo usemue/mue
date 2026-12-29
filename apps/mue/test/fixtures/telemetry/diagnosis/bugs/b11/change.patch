@@ -1,0 +1,11 @@
+--- a/src/promotions.ts
++++ b/src/promotions.ts
+@@ -46,7 +46,7 @@
+ export function promoDiscount(promo: Promo, sub: Money): Money {
+   let discount: Money;
+   if (promo.kind === "percent") discount = percentOf(sub, promo.value);
+-  else if (promo.kind === "amount") discount = minMoney(money(promo.value, sub.currency), sub);
++  else if (promo.kind === "amount") discount = money(promo.value, sub.currency);
+   else discount = zero(sub.currency);
+   if (discount.amount > sub.amount) throw new Error(`Discount for ${promo.code} exceeds the subtotal`);
+   return discount;

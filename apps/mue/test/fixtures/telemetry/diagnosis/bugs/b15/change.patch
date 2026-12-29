@@ -1,0 +1,11 @@
+--- a/src/format.ts
++++ b/src/format.ts
+@@ -23,7 +23,7 @@
+ 
+ export function formatDate(timestamp: number): string {
+   const d = new Date(timestamp);
+-  const month = MONTH_NAMES[d.getUTCMonth()];
++  const month = MONTH_NAMES[d.getUTCMonth() + 1];
+   if (month === undefined) throw new RangeError(`No month name for ${d.toISOString()}`);
+   return `${month} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+ }

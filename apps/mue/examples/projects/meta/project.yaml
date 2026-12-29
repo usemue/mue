@@ -1,0 +1,10 @@
+# The meta project (ADR 0009): an admin lead of leads. Department projects name it as `parent:`, so their lead
+# threads' posts reach its feed. Its lead is an admin agent, which may lead only from a restricted channel, so only
+# owners and admins talk to it. It sends work to the department leads in their own lead channels.
+title: Lead of leads
+goal: |
+  Keep every department's projects moving toward their goals: set priorities across them, clear the blockers they
+  report, and tell the owner when a project finishes, stalls or reports a large design flaw.
+lead: foreman
+lead_template: manager
+lead_channel: leads/admin

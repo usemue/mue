@@ -1,0 +1,8 @@
+{
+  "file": "src/search.ts",
+  "function": "sortProducts",
+  "line": 57,
+  "cause": "sorting by rating assumes every product has a rating summary; unrated products have none, so the comparator reads `.average` of undefined.",
+  "stratum": "at_throw",
+  "depends": null
+}

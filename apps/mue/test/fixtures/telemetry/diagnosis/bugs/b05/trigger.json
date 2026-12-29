@@ -1,0 +1,14 @@
+[
+  {
+    "label": "goto #/signin",
+    "goto": "#/signin"
+  },
+  {
+    "label": "click Sign in as Ana Lima",
+    "click": "[data-action=sign-in][data-user=u1]"
+  },
+  {
+    "label": "goto #/orders",
+    "goto": "#/orders"
+  }
+]

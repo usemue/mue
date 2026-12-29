@@ -1,0 +1,8 @@
+{
+  "file": "src/promotions.ts",
+  "function": "refreshPromo",
+  "line": 73,
+  "cause": "refreshPromo stores the promo definition (`check.promo`) instead of an applied promo with a recomputed `discount`, so after the cart changes under an applied code the discount is undefined and formatting it reads `.currency` of undefined.",
+  "stratum": "upstream",
+  "depends": "order"
+}

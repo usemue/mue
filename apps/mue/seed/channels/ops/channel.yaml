@@ -1,0 +1,11 @@
+schema: 1
+id: "{{id:ch_ops}}"
+title: Ops
+ops:
+  priority: 1000
+  dispatch: manual
+access:
+  grants:
+    read: [role:member]
+    post: [role:admin]
+    reply: [role:member]

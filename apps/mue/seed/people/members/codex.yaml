@@ -1,0 +1,7 @@
+id: "{{id:codex}}"
+name: Codex
+kind: agent
+role: member
+teams: [agents, foreman]
+steward: "{{owner}}"
+capabilities: [operator]

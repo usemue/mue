@@ -1,0 +1,11 @@
+--- a/src/ui/views/product.ts
++++ b/src/ui/views/product.ts
+@@ -13,7 +13,7 @@
+ 
+ function priceBlock(product: Product, state: AppState): string {
+   const price = `<span class="price">${formatMoney(unitPrice(product, state.user))}</span>`;
+-  if (!flag("compareAtPricing") || !product.compareAt) return price;
++  if (!flag("compareAtPricing")) return price;
+   const off = percentOff(product.compareAt, product.price);
+   return `${price} <s class="was">${formatMoney(product.compareAt)}</s> <em class="off">-${off}%</em>`;
+ }

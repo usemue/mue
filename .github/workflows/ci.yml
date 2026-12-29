@@ -1,0 +1,92 @@
+# The checks of a pull request. It runs code from forks, so it only ever gets a read-only token and no secrets:
+# never `pull_request_target`, and every action pinned to a commit.
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  mue-tests:
+    name: apps/mue tests (${{ matrix.shard }} of 4)
+    if: github.repository == 'usemue/mue'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with: { bun-version: 1.3.3 }
+      - run: .github/install-postgres.sh
+      - run: bun install --frozen-lockfile
+      - name: Test every fourth file
+        working-directory: apps/mue
+        env: { SHARD: "${{ matrix.shard }}" }
+        run: |
+          mapfile -t files < <(find test -name '*.test.ts' | sort | awk -v s="$SHARD" 'NR % 4 == s % 4 { print "./" $0 }')
+          bun test --timeout 30000 "${files[@]}"
+
+  mue-build:
+    name: apps/mue types and web app
+    if: github.repository == 'usemue/mue'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with: { bun-version: 1.3.3 }
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/mue typecheck
+      - run: bun run --cwd apps/mue web:build
+
+  mue-voice:
+    name: apps/mue-voice and scripts
+    if: github.repository == 'usemue/mue'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with: { bun-version: 1.3.3 }
+      - run: .github/install-postgres.sh
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/mue-voice check
+      - run: bun test --timeout 30000 ./apps/mue-phone/scripts
+
+  mue-phone:
+    name: apps/mue-phone logic
+    if: github.repository == 'usemue/mue'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Test walk-core
+        working-directory: apps/mue-phone/android
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :walk-core:test
+
+  # The one check to require in the branch rules: it fails unless every job above passed.
+  ci:
+    name: CI
+    if: always() && github.repository == 'usemue/mue'
+    needs: [mue-tests, mue-build, mue-voice, mue-phone]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env: { RESULTS: "${{ join(needs.*.result, ' ') }}" }
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

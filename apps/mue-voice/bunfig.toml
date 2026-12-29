@@ -1,0 +1,2 @@
+[test]
+preload = ["../mue/test/setup.ts"]

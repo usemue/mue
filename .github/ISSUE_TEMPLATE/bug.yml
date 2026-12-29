@@ -1,0 +1,41 @@
+name: Something is broken
+description: Mue does something it should not, or does not do what it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A vulnerability? [Report it privately](https://github.com/usemue/mue/security/advisories/new) instead.
+        Take tokens, secrets, names and private addresses out of what you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      description: From a fresh Mue if you can. `apps/mue/scripts/preview.sh` starts a throwaway one.
+      placeholder: |
+        1. Post a thread in…
+        2. …
+    validations: { required: true }
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      multiple: true
+      options: [Server, Web app, mue CLI, Agent wrapper, Android app, Voice hub, Documentation]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `mue version` prints, or the release or commit you run.
+    validations: { required: true }
+  - type: textarea
+    id: env
+    attributes:
+      label: Where it runs
+      description: Operating system, `bun --version`, browser or phone, and anything in the logs around that time.

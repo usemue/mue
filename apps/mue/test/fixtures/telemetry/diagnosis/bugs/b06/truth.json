@@ -1,0 +1,8 @@
+{
+  "file": "src/shipping.ts",
+  "function": "cartWeight",
+  "line": 36,
+  "cause": "cartWeight looks the product up by the exact line SKU; a variant SKU such as T2-M is not a catalog entry, so the lookup is undefined and `.weightGrams` throws.",
+  "stratum": "at_throw",
+  "depends": null
+}

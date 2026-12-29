@@ -1,0 +1,41 @@
+schema: 1
+id: "{{id:ch_implement}}"
+title: Implement
+extends: ../_agent.yaml
+process:
+  prompt: prompt.md
+  run: { adapter: t3code, workspace: monorepo, provider: claudeAgent, model: claude-opus-5-5, effort: high, worktree: true, runtime_mode: auto }
+  exits:
+    done:
+      kind: settle
+      description: PR open, checks green; hands the PR to review
+      summary: { required: true, max: 1500 }
+      fields:
+        pr: { type: url, required: true }
+      refs: { github.pr: fields.pr }
+      create:
+        - id: review
+          channel: ../review
+          title: "Review: {{thread.title}}"
+          body: optional
+    question:
+      kind: wait
+      description: blocked on a decision only a human can make
+      ask: { pattern: question, to: owner, options: optional, default: hold, deadline: 24h }
+    too_big:
+      kind: settle
+      description: the task is larger than one session; split it
+      summary: { required: true }
+      create:
+        - id: parts
+          channel: ../implement
+          count: "0..n"
+          body: required
+    give_up:
+      kind: fail
+      reason: { required: true }
+ops:
+  max_concurrent: 2
+access:
+  grants:
+    work: [member:claude]

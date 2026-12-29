@@ -1,0 +1,24 @@
+# ops/connectors.yaml (ADR 0016): Mue's Slack apps, one per lead. Tokens live in secrets (secrets.yaml), never here.
+slack:
+  # The workspace's app-configuration refresh token (api.slack.com/apps, "Your App Configuration Tokens"): with it,
+  # Mue creates each app below from its manifest and keeps it in step. Without it, create each app by hand from the
+  # manifest `mue connectors --json` shows, and store its credentials in its secret.
+  config_token: slack-config
+  apps:
+    # A standing lead: #mue-dev is its home; a mention anywhere else is forwarded there.
+    mue-dev:
+      project: mue-development
+      home_channel: C0123456789     # #mue-dev's channel ID
+      reaction_emoji: eyes          # on a mention outside #mue-dev (default eyes)
+      secret: slack-mue-dev
+    # A lead kind: each Slack thread that mentions it starts one instance, bound to that thread.
+    product-creation:
+      kind: product-creation
+      secret: slack-product-creation
+      watched_channels:
+        C0987654321: {}             # #mue-temp: a new thread there starts one without a mention
+    # A DM assistant: each person's direct messages to it go to their own instance of the kind. `/mue new` starts afresh.
+    assistant:
+      kind: assistant
+      dm: true
+      secret: slack-assistant

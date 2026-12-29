@@ -1,0 +1,19 @@
+schema: 1
+id: "{{id:ch_script_fix}}"
+title: Script fixes
+description: Fallback threads for failed script steps.
+process:
+  prompt: prompt.md
+  run: { adapter: t3code, workspace: monorepo, provider: codex, model: gpt-6.1-sol, effort: medium }
+  exits:
+    fixed:
+      kind: settle
+      summary: { required: true }
+    escalate:
+      kind: wait
+      ask: { pattern: question, to: admins, options: optional, default: hold, deadline: 24h }
+ops:
+  dispatch: auto
+access:
+  grants:
+    work: [team:foreman]

@@ -1,0 +1,4 @@
+name: Mue
+default_owner: "{{owner}}"
+resolver: ops/resolver
+leads: leads
