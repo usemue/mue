@@ -13,7 +13,7 @@
         "mysql2": "3.25.0",
         "nodemailer": "10.6.1",
         "postal-mime": "4.2.1",
-        "postgres": "3.4.9",
+        "postgres": "4.3.0",
         "yaml": "2.9.1",
       },
       "devDependencies": {
@@ -492,7 +492,7 @@
 
     "postcss": ["postcss@8.5.32", "", { "dependencies": { "nanoid": "^3.3.20", "picocolors": "^1.1.1", "source-map-js": "^1.2.2" } }, "sha512-LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g=="],
 
-    "postgres": ["postgres@3.4.9", "", {}, "sha512-GD3qdB0x1z9xgFI6cdRD6xu2Sp2WCOEoe3mtnyB5Ee0XrrL5Pe+e4CCnJrRMnL1zYtRDZmQQVbvOttLnKDLnaw=="],
+    "postgres": ["postgres@4.3.0", "", {}, "sha512-szNqTXEd4J7oYteLv420B2uDz1dVciUuS15aLjiJUdLma3vRpgxXJgX6cbYiAK8BfLmSwhhdnqe8xgC5Dsuy2w=="],
 
     "posthog-js": ["posthog-js@1.458.1", "", { "dependencies": { "@posthog/browser-common": "^0.16.0", "@posthog/core": "^1.72.0", "@posthog/types": "^1.428.1", "core-js": "^3.49.0", "dompurify": "^3.5.0", "fflate": "^0.4.8", "preact": "^10.29.3", "query-selector-shadow-dom": "^1.0.1", "web-vitals": "^6.2.1", "web-vitals-soft-navs": "npm:web-vitals@6.2.1" }, "peerDependencies": { "@types/react": ">=16.8.0", "react": ">=16.8.0" }, "optionalPeers": ["@types/react", "react"] }, "sha512-3ZbBMINHaSWCX42UuLRs0iz/SHdmUqLdS/icTfUaGnEmQEwsezbE+pgCAmBaMEkLkgIm9M/O/B/H53Xikua4OA=="],
 
