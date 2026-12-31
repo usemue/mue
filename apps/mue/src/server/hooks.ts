@@ -6,7 +6,7 @@ import { adminActor, refuse, type Actor } from "../domain/access.ts";
 import { resolveChannelRef, type Channel, type Snapshot } from "../domain/config.ts";
 import { newId, randomToken, sha256 } from "../domain/ids.ts";
 import { forbidden, invalid, notFound, Problem } from "../domain/problem.ts";
-import { fenceUntrusted } from "../domain/prompt.ts";
+import { fenceUntrusted } from "../domain/fence.ts";
 import { active, stillActs } from "./config.ts";
 import type { Ctx } from "./context.ts";
 import { tx } from "./db.ts";

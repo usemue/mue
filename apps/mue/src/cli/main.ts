@@ -3,10 +3,11 @@
 // `--json` gives the raw response. Exit codes: 0 ok, 2 usage, 3 invalid (422), 4 conflict (409),
 // 5 not found or forbidden, 1 anything else. A thread verb given several threads runs once per thread (`eachThread`)
 // and exits with the first refusal's code.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { diskText } from "../domain/disk.ts";
+import { environmentsText } from "../domain/environment-advert.ts";
 import { flatten } from "../domain/doc-pages.ts";
 import { failReason } from "../domain/fail-reason.ts";
 import { optionsText, parseOption, parseRunKey, RUN_LAYER, runFieldsKey, takesText, withOptions } from "../domain/run-key.ts";
@@ -19,7 +20,7 @@ import { ApiError, Client, CONFIG_DIR, CONFIG_FILE, loadConfig, refusalLines, sa
 import { UPLOAD_HINT, uploadBody, walkBuild } from "./sourcemaps.ts";
 import { fetchSkill, noticesOff, printNotice, readSkillState, refreshSavedSkill, saveSkill, unknownVerbHint } from "./update-notice.ts";
 import { missingTranscript, renderTranscript, transcriptNotes } from "../domain/transcript.ts";
-import { fenceUntrusted } from "../domain/prompt.ts";
+import { fenceUntrusted } from "../domain/fence.ts";
 import { eventText, findingText, token } from "../telemetry/event-text.ts";
 import { effective } from "../telemetry/flags.ts";
 import { checkoutRoot, fixesForRelease, releasesContaining, resolveCommit } from "./telemetry-git.ts";
@@ -506,6 +507,11 @@ function followUpText(d: any): string {
     : `follow-up ${d.follow_up_state}`;
 }
 
+/** A request to join (`signups.list`). What the person's account calls them is theirs: quoted. */
+const signupLine = (s: any): string => `${s.email}${s.name ? ` ${JSON.stringify(s.name)}` : ""} asks to join with ${s.title} (${s.tenant}), as @${s.handle}${s.teams.length ? ` in ${s.teams.join(", ")}` : ""}; asked ${ago(s.created_at)} ago${s.attempts > 1 ? `, tried ${s.attempts} times` : ""}`;
+/** A single-use login link, and its form for each sign-in provider (ADR 0030): one ticket, whichever is opened. */
+const loginLinks = (r: any): string => [r.url, ...(r.sign_in ?? []).map((x: any) => `or, to sign in with ${x.title} from then on:\n${x.url}`)].join("\n");
+
 /** One route of a domain's table as a line (ADR 0021). */
 const routeLine = (x: any) => `  ${(x.kind === "catch_all" ? "catch-all" : x.kind).padEnd(9)} ${x.address.padEnd(36)} #${x.channel}${x.primary ? "  (primary: new threads are sent from it)" : ""}${x.display_name ? `  "${x.display_name}"` : ""}${x.senders !== "anyone" ? `  senders: ${x.senders.join(", ")}` : ""}${x.can_send ? "  (you may send)" : ""}`;
 
@@ -529,7 +535,7 @@ const REROUTE_FLAGS = ["run", "option", "clear-options", "workspace", "worktree"
 
 async function main(argv = process.argv.slice(2)): Promise<void> {
   const [verb, ...rest] = twoWord(argv);
-  const a = parseArgs(rest, SWARM_SWITCHES.has(verb ?? "") ? ["evidence", "digest", "digests"] : verb === "tag" ? ["remove"] : verb === "agent-host" ? ["cancel"] : verb === "override" ? ["clear", "clear-options", "lineage"] : verb === "reroute" ? ["check", "lift", "clear-options", "worktree", "no-worktree"] : verb === "lead-wake" ? ["cancel"] : verb === "fleet" || verb === "fleet-revoke" ? ["live"] : verb === "project-edit" ? [...PROJECT_CLEARS.map(([flag]) => flag), "no-owner", "kind", "no-kind"] : verb === "links" ? ["all"] : verb === "host" ? ["check", "wait", "replace", "no-service"] : verb === "skill" ? ["update"] : verb === "email-send" ? ["allow-new-recipients", "reply-does-not-end"] : verb === "email-draft" || verb === "email-edit" ? ["reply-does-not-end"] : verb === "flags-new" || verb === "flags-set" ? ["on", "off"] : verb === "contacts" ? ["why"] : verb === "analytics-dau" ? ["wau"] : []);
+  const a = parseArgs(rest, SWARM_SWITCHES.has(verb ?? "") ? ["evidence", "digest", "digests"] : verb === "tag" ? ["remove"] : verb === "agent-host" ? ["cancel"] : verb === "override" ? ["clear", "clear-options", "lineage"] : verb === "reroute" ? ["check", "lift", "clear-options", "worktree", "no-worktree"] : verb === "lead-wake" ? ["cancel"] : verb === "fleet" || verb === "fleet-revoke" ? ["live"] : verb === "project-edit" ? [...PROJECT_CLEARS.map(([flag]) => flag), "no-owner", "kind", "no-kind"] : verb === "links" ? ["all"] : verb === "host" ? ["check", "wait", "replace", "no-service", "once"] : verb === "skill" ? ["update"] : verb === "login" ? ["no-browser"] : verb === "signup-approve" ? ["no-teams"] : verb === "email-send" ? ["allow-new-recipients", "reply-does-not-end"] : verb === "email-draft" || verb === "email-edit" ? ["reply-does-not-end"] : verb === "flags-new" || verb === "flags-set" ? ["on", "off"] : verb === "contacts" ? ["why"] : verb === "analytics-dau" ? ["wau"] : []);
   const f = (k: string) => a.flags.get(k)?.[0];
   /** `--gate-url <scheme://host[:port]>`, or `--gate-host <host>` (https, or http for a loopback host). */
   const gateUrlFlags = () => ({ ...(f("gate-url") ? { gate_url: f("gate-url") } : {}), ...(f("gate-host") ? { gate_host: f("gate-host") } : {}) });
@@ -586,19 +592,25 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
     case undefined:
     case "help": {
       for (const r of ROUTES) if (r.verb) console.log(`  ${r.verb.padEnd(16)} ${r.summary}`);
-      console.log("  login            Log in: mue login --server <url> --ticket <ticket>");
+      console.log("  login            Log in: mue login --server <url> prints a link to open on any device; bring its code back (mue login --code <code>). Or --ticket <ticket>");
       console.log("  host             Run the host wrapper: mue host enrol|connect|run|status|service (connect: this machine asks to run your own agent, you approve in your browser)");
       console.log("  mcp              Mue's tools for an AI assistant (MCP, over stdio), as whoever this CLI is signed in as");
       console.log("  sync             A working copy of workspace files: mue sync checkout|status|pull|push");
       console.log("  skill            The server's Mue skill: mue skill (print) | --out <path> (save) | update (refresh the saved copy)");
+      console.log("  environment      A step's environment (ADR 0029): mue environment export <name> --dir <dir> writes its files, from one revision, and prints their hash");
       console.log("  upgrade          Upgrade this CLI (and its wrapper) from the server, and refresh a saved skill");
       console.log("  telemetry <x>    mue telemetry-<x>; errors <x> is errors-<x>, and errors alone is errors-list");
       return;
     }
     case "login": {
+      only("ticket", "code", "no-browser");
       const server = f("server") ?? cfg.server;
-      const ticket = f("ticket") ?? usage("--ticket <ticket> (ask an admin: mue ticket cli-login <handle>)");
-      const r = await new Client(server, undefined).call("auth.exchange", {}, { ticket, device: `cli on ${process.env["HOSTNAME"] ?? "host"}` });
+      const ticket = f("ticket");
+      const { deviceName, login, loginWithCode } = await import("./login.ts");
+      if (!ticket) {
+        return f("code") ? loginWithCode(f("code")!, f("server")) : login(server, { browser: !a.flags.has("no-browser") });
+      }
+      const r = await new Client(server, undefined).call("auth.exchange", {}, { ticket, device: deviceName() });
       saveConfig({ server, token: r.token });
       console.log(`logged in to ${server}`);
       return;
@@ -722,7 +734,7 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "channels": {
       const r = await call("channels.list");
-      return out(r, () => r.map((ch: any) => `${ch.path.padEnd(28)} ${ch.id}  ${Object.entries(ch.counts).map(([k, v]) => `${k}:${v}`).join(" ")}${ch.works ? "  (you work it)" : ""}`).join("\n"));
+      return out(r, () => r.map((ch: any) => `${ch.path.padEnd(28)} ${ch.id}  ${Object.entries(ch.counts).map(([k, v]) => `${k}:${v}`).join(" ")}${ch.environment ? `  environment ${ch.environment}` : ""}${ch.works ? "  (you work it)" : ""}`).join("\n"));
     }
     case "flow": {
       const r = await call("channels.flow");
@@ -752,6 +764,7 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       return out(r, () => {
         const t = r.thread;
         const lines = [`${t.id} [${t.state}] ${t.title}`, `channel ${t.channel_path} · owner @${r.owner.handle} · config r${r.config.number}${r.claim ? ` · claimed by @${r.claim.member.handle} (${r.claim.status})` : ""}`];
+        if (r.claim?.environment) lines.push(`environment ${r.claim.environment.name}: ${r.claim.environment.state}`);
         if (r.depends_on.length) lines.push(`after: ${r.depends_on.map((d: any) => `${d.id} (${d.state}, ${d.mode})`).join(", ")}`);
         if (r.refs.length) lines.push(`refs: ${r.refs.map((x: any) => `${x.key}=${x.value}`).join(" ")}`);
         if (r.projects.length) lines.push(`projects: ${r.projects.map((p: any) => p.slug).join(" ")}`);
@@ -912,6 +925,7 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       const l = r.layer;
       const layer = l ? [`run chosen by: ${RUN_LAYER[l.layer]}${l.by ? `, set by @${l.by}` : ""}${l.key !== l.channel_run ? `; the channel runs ${l.channel_run}` : ""}${l.options && optionsText(l.options) !== "none" ? `; options: ${optionsText(l.options)}` : ""}${l.ended ? "; it was taken off, and goes when this run ends" : ""}`,
         ...(l.skipped ? [`the lineage's override ${l.skipped.key}${withOptions(l.skipped.options)} does not apply: ${l.skipped.why}`] : [])] : [];
+      if (r.environment) layer.push(`environment ${r.environment.name}: ${r.environment.hash ? `pinned definition ${r.environment.hash.slice(0, 12)}` : "not defined in the pinned configuration"}`, ...r.environment.on.map((x: any) => `  @${x.agent}: ${x.state}`));
       if (r.reroute) layer.push(rerouteHead(r.reroute), ...rerouteLines(r.reroute));
       return out(r, () => [`${r.thread} ${r.state} run=${r.run_key ?? "-"} workspace=${r.workspace} prio=${r.eff_prio}`, ...layer, ...run, ...r.candidates.map((x: string) => `✓ ${x}`), ...r.reasons.map((x: string) => `✗ ${x}`), r.humans.length ? `people who can claim it: ${r.humans.map((h: string) => `@${h}`).join(" ")}` : ""].filter(Boolean).join("\n"));
     }
@@ -926,6 +940,7 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
         for (const [k, list] of [["Decide", r.decide], ["Review", r.review], ["FYI", r.fyi]] as const) {
           for (const q of list) lines.push(`${k.padEnd(7)} ${q.id} ${q.thread_id ?? ""} ${q.title ?? ""}: ${q.body}${q.options?.length ? ` [${q.options.join(" | ")}]` : ""}`);
         }
+        for (const s of r.signups ?? []) lines.push(`Join    ${signupLine(s)}: mue signup-approve|signup-deny ${s.id}`);
         for (const s of r.stale) lines.push(`Stale   ${s.thread_id} ${s.title} @${s.member.handle} (${s.status} since ${ago(s.since)})`);
         for (const d of r.send ?? []) lines.push(`Send    ${d.draft_id} ${d.thread_id} ${d.title}: to ${d.to.join(", ")}${d.requested_by ? ` (asked by @${d.requested_by})` : ""}${d.drafted_untrusted ? " · drafted by an untrusted run" : ""}: mue email show ${d.draft_id}`);
         // P2a: follow-ups that came due without a reply, and threads mail reopened (the mail stays on its thread).
@@ -946,11 +961,16 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       const r = await call("members");
       // A worker class (ADR 0014) lists its live wrappers under it, as the People page does: so does an agent with more
       // than one wrapper or an ephemeral one (a class whose fleet: was taken off keeps its live wrappers until they end).
-      const wrapperLine = (x: any) => `    ${x.id}  ${x.name ?? ""}${x.ephemeral ? " (ephemeral)" : ""}  ${x.last_seen_at ? `seen ${ago(x.last_seen_at)} ago` : "never seen"}${x.draining ? " · draining" : ""} · ${x.claims} claim${x.claims === 1 ? "" : "s"}${diskText(x) ? ` · ${diskText(x)}` : ""}`;
+      const wrapperLine = (x: any) => `    ${x.id}  ${x.name ?? ""}${x.ephemeral ? " (ephemeral)" : ""}  ${x.last_seen_at ? `seen ${ago(x.last_seen_at)} ago` : "never seen"}${x.draining ? " · draining" : ""} · ${x.claims} claim${x.claims === 1 ? "" : "s"}${x.environments?.length ? ` · environments: ${environmentsText(x.environments)}` : ""}${diskText(x) ? ` · ${diskText(x)}` : ""}`;
       const fleetLine = (m: any) => `  fleet ${m.fleet.live}/${m.fleet.max} live, pruned after ${m.fleet.offline_after}${m.fleet.manage ? `; token ${m.fleet.token ? `issued ${ago(m.fleet.token.created_at)} ago${m.fleet.token.last_used_at ? `, used ${ago(m.fleet.token.last_used_at)} ago` : ""}` : "none (mue fleet rotate)"}` : ""}`;
-      const holdLines = (m: any) => (m.wrappers ?? []).flatMap((x: any) => (x.holds ?? []).map((h: any) => `    ! ${h.provider} held: ${h.reason === "auth" ? "could not sign in" : "usage limit"}, ${h.probing ? "probing with one run at a time" : `until ${h.until}`}${m.wrappers.length > 1 ? ` · wrapper ${x.id}` : ""}${x.clear_holds ? ` (mue hold-clear ${m.handle} ${h.provider}${m.wrappers.length > 1 ? ` --wrapper ${x.id}` : ""})` : ""}`));
+      // A worker class's ephemeral wrappers share their holds (`class_holds`), which stay when the machines are gone.
+      const holdLine = (m: any, h: any, clear: boolean, of: string, which: string) => `    ! ${h.provider} held: ${h.reason === "auth" ? "could not sign in" : "usage limit"}, ${h.probing ? "probing with one run at a time" : `until ${h.until}`}${of}${clear ? ` (mue hold-clear ${m.handle} ${h.provider}${which})` : ""}`;
+      const holdLines = (m: any) => [
+        ...(m.class_holds ?? []).map((h: any) => holdLine(m, h, m.clear_holds, " · every ephemeral wrapper", (m.wrappers ?? []).some((x: any) => !x.ephemeral) ? " --wrapper class" : "")),
+        ...(m.wrappers ?? []).flatMap((x: any) => (x.holds ?? []).map((h: any) => holdLine(m, h, x.clear_holds, m.wrappers.length > 1 ? ` · wrapper ${x.id}` : "", m.wrappers.length > 1 ? ` --wrapper ${x.id}` : ""))),
+      ];
       return out(r, () => [...r.members.flatMap((m: any) => [
-        `@${m.handle.padEnd(14)} ${m.kind.padEnd(6)} ${m.role.padEnd(7)} ${m.teams.join(",")}${m.manager ? `  → @${m.manager}` : ""}${m.disabled ? " (disabled)" : ""}${m.kind === "agent" && !m.fleet ? `  wrapper ${m.wrapper?.last_seen_at ? `seen ${ago(m.wrapper.last_seen_at)} ago${diskText(m.wrapper) ? ` · ${diskText(m.wrapper)}` : ""}` : "not enrolled"}` : ""}${m.fleet ? fleetLine(m) : ""}`,
+        `@${m.handle.padEnd(14)} ${m.kind.padEnd(6)} ${m.role.padEnd(7)} ${m.teams.join(",")}${m.manager ? `  → @${m.manager}` : ""}${m.disabled ? " (disabled)" : ""}${m.kind === "agent" && !m.fleet ? `  wrapper ${m.wrapper?.last_seen_at ? `seen ${ago(m.wrapper.last_seen_at)} ago${m.wrappers?.length === 1 && m.wrappers[0].environments?.length ? ` · environments: ${environmentsText(m.wrappers[0].environments)}` : ""}${diskText(m.wrapper) ? ` · ${diskText(m.wrapper)}` : ""}` : "not enrolled"}` : ""}${m.fleet ? fleetLine(m) : ""}`,
         ...(m.fleet || (m.wrappers ?? []).length > 1 || (m.wrappers ?? []).some((x: any) => x.ephemeral) ? m.wrappers.map(wrapperLine) : []),
         ...holdLines(m),
       ]), ...r.teams.filter((t: any) => t.manager).map((t: any) => `team ${t.name.padEnd(9)} → @${t.manager}`)].join("\n"));
@@ -1292,15 +1312,15 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "invite": {
       const r = await call("people.invite", {}, { handle: id(0, "handle"), name: f("name") ?? "", role: f("role"), kind: f("kind") ?? "human" });
-      return out(r, () => r.cli ? `@${r.handle} added; install using ${r.cli.skill_url}\n${r.cli.command}\nSingle-use ticket, expires in ${r.cli.expires_in}.${r.host ? `\nThen enrol its wrapper where it runs (T3 Code open) and keep it running; it advertises what T3 Code there can run:\n${r.host.command}\n${r.host.run}\nSingle-use host ticket, expires in ${r.host.expires_in}.` : ""}` : r.url ? `@${r.handle} added; send them this single-use link (7 days):\n${r.url}` : `@${r.handle} added; a claim or lead session gets no login or setup ticket: an admin issues one from their own session (mue ticket)`);
+      return out(r, () => r.cli ? `@${r.handle} added; install using ${r.cli.skill_url}\n${r.cli.command}\nSingle-use ticket, expires in ${r.cli.expires_in}.${r.host ? `\nThen enrol its wrapper where it runs (T3 Code open) and keep it running; it advertises what T3 Code there can run:\n${r.host.command}\n${r.host.run}\nSingle-use host ticket, expires in ${r.host.expires_in}.` : ""}` : r.url ? `@${r.handle} added; send them this single-use link (7 days):\n${loginLinks(r)}` : `@${r.handle} added; a claim or lead session gets no login or setup ticket: an admin issues one from their own session (mue ticket)`);
     }
     case "remove": {
       const r = await call("people.remove", { handle: id(0, "handle") });
-      return out(r, () => `removed @${r.handle} in ${r.rev}; history stays`);
+      return out(r, () => `removed @${r.handle} in ${r.rev}; history stays; sessions, unused invites and tickets they sent, class tokens made by or for them and chat links are revoked`);
     }
     case "suspend": {
       const r = await call("people.suspend", { handle: id(0, "handle") }, { undo: a.flags.has("undo") });
-      return out(r, () => (r.suspended ? "suspended; sessions revoked" : "restored"));
+      return out(r, () => (r.suspended ? "suspended; sessions, unused invites and tickets they sent, class tokens made by or for them and chat links are revoked" : "restored"));
     }
     // Swarms (ADR 0017): `mue swarm <sub> …` is `mue swarm-<sub> …`; `mue board <sub> …` is `mue board-<sub> …`, and
     // `mue board <thread>` shows the board.
@@ -1400,12 +1420,23 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       });
       return out(r, () => `forked to ${r.thread_id}${r.state === "queued" ? " · queued (max_running, or a pause)" : ""} · seat ${r.seat_id} · writes back ${writeBackLine(r.writes_back)}`);
     }
-    // Worker classes (ADR 0014): `mue fleet rotate|revoke|kick …` is `mue fleet-rotate|fleet-revoke|fleet-kick …`.
+    // Worker classes (ADR 0014): `mue fleet demand|rotate|revoke|kick …` is `mue fleet-demand|fleet-rotate|fleet-revoke|fleet-kick …`.
     case "fleet": {
       const sub = a.pos[0];
-      if (sub !== "rotate" && sub !== "revoke" && sub !== "kick") usage("fleet rotate <agent> | fleet revoke <agent> [--live] | fleet kick <wrapper id>");
+      if (sub !== "demand" && sub !== "rotate" && sub !== "revoke" && sub !== "kick") usage("fleet demand | fleet rotate <agent> | fleet revoke <agent> [--live] | fleet kick <wrapper id>");
       const at = rest.indexOf(sub);
       return main([`fleet-${sub}`, ...rest.slice(0, at), ...rest.slice(at + 1)]);
+    }
+    case "fleet-demand": {
+      only();
+      if (a.pos.length) usage(`fleet demand does not take '${a.pos[0]}': it lists every worker class`);
+      const r = await call("fleet.demand");
+      return out(r, () => r.classes.flatMap((k: any) => [
+        `@${k.handle}  ${k.live} of ${k.max} wrappers live, ${k.busy} busy`,
+        ...k.demand.flatMap((d: any) => [`  ${String(d.ready).padStart(4)} ready  ${d.environment ? `environment ${d.environment}` : "no environment"}`, ...d.needs.map((n: any) => `             ${n.ready} × ${n.run}${n.workspace === "_none" ? "" : ` in ${n.workspace}`}`)]),
+        ...(k.demand.length ? [] : ["     0 ready"]),
+        ...k.holds.map((h: any) => `  ${h.provider} ${h.reason === "auth" ? "could not sign in" : "hit its usage limit"}: ${Date.parse(h.until) > Date.now() ? `none counted until ${h.until}, then one at a time until a run gets through` : "one run at a time until one gets through"}`),
+      ]).join("\n") || "(no worker class)");
     }
     case "fleet-rotate": {
       const r = await call("fleet.rotate", { handle: id(0, "agent").replace(/^@/, "") });
@@ -1423,12 +1454,12 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "hold-clear": {
       // A misnamed filter would clear every hold: refused here, before anything is sent.
-      const form = "hold-clear <agent> [<provider>] [--wrapper <id>]";
+      const form = "hold-clear <agent> [<provider>] [--wrapper <id>|class]";
       const odd = [...a.flags.keys()].find((k) => k !== "wrapper" && k !== "json" && k !== "server");
       if (odd) usage(`unknown flag --${odd} (${form})`);
       if (a.pos.length > 2) usage(`unexpected argument '${a.pos[2]}' (${form})`);
       const r = await call("holds.clear", { handle: id(0, "agent").replace(/^@/, "") }, { provider: a.pos[1], wrapper: f("wrapper") });
-      return out(r, () => r.cleared.map((h: any) => `cleared @${r.handle}'s ${h.provider} hold (${h.reason === "auth" ? "could not sign in" : "usage limit"}): its wrapper takes ${h.provider} runs again`).join("\n"));
+      return out(r, () => r.cleared.map((h: any) => `cleared @${r.handle}'s ${h.provider} hold (${h.reason === "auth" ? "could not sign in" : "usage limit"}): ${h.wrapper === "class" ? "its ephemeral wrappers take" : "its wrapper takes"} ${h.provider} runs again`).join("\n"));
     }
     case "audit": {
       const r = await call("people.audit", { handle: id(0, "handle") });
@@ -1436,7 +1467,7 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "sessions": {
       const r = await call("sessions.list");
-      return out(r, () => r.map((s: any) => `${s.id} ${s.kind.padEnd(7)} ${s.device ?? ""} last ${ago(s.last_seen_at ?? s.created_at)}`).join("\n"));
+      return out(r, () => r.map((s: any) => `${s.id} ${s.kind.padEnd(7)} ${s.device ?? ""} last ${ago(s.last_seen_at ?? s.created_at)}${s.reauth_at ? ` ends ${shortTime(s.reauth_at)}` : ""}`).join("\n"));
     }
     case "session-revoke":
       return out(await call("sessions.revoke", { id: id(0, "session") }), () => "revoked");
@@ -1467,6 +1498,26 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
       if (!Object.keys(files).length) return console.log("nothing to import: the directory matches the active configuration");
       const r = await call("config.drafts.create", {}, { files, title: f("title") ?? `Import from ${dir}` });
       return out(r, () => `${r.id}: ${Object.keys(files).length} changed files\nmerge: mue draft-merge ${r.id}   propose: mue draft-propose ${r.id}`);
+    }
+    case "environment": {
+      // What an image is built from (ADR 0029): the files and their hash, all of one revision.
+      const form = "environment export <name> --dir <dir>";
+      if (a.pos[0] !== "export" || a.pos.length > 2) usage(form);
+      only("dir");
+      const name = id(1, "name"), dir = f("dir") ?? usage(form);
+      // A file left by an earlier export would end up in the image.
+      if (existsSync(dir) && readdirSync(dir).length) usage(`${dir} is not empty; pick a new --dir`);
+      const at = `environments/${name}/`;
+      const cur = await call("config.get");
+      const files: Record<string, string> = {};
+      for (const path of (cur.files as string[]).filter((p) => p.startsWith(at))) files[path] = (await call("config.file", {}, undefined, { path, rev: cur.rev })).text;
+      const problems: { path: string; message: string }[] = [];
+      const { compileEnvironments } = await import("../domain/environments.ts");
+      const env = compileEnvironments(files, problems, { prior: {} }).get(name);
+      if (!env) throw new Error(problems.length ? `environment '${name}' is not valid in ${cur.rev}:${problems.map((p) => `\n  ${p.path}: ${p.message}`).join("")}` : `no environment '${name}' in ${cur.rev} (mue config lists the files)`);
+      mkdirSync(dir, { recursive: true });
+      for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, path.slice(at.length)), text);
+      return out({ name, rev: cur.rev, hash: env.hash, files: Object.keys(files).map((p) => p.slice(at.length)), dir }, () => `exported ${Object.keys(files).length} files of ${name} at ${cur.rev} to ${dir}/\nhash ${env.hash}`);
     }
     case "dbs": {
       const r = await call("databases.list");
@@ -1579,7 +1630,7 @@ async function main(argv = process.argv.slice(2)): Promise<void> {
     }
     case "secrets": {
       const r = await call("secrets.list");
-      return out(r, () => r.map((s: any) => `${s.name.padEnd(20)} ${s.set ? `v${s.version}` : "unset"}  ${s.defined ? `$${s.var}  ${s.description}` : `(not defined, value still stored: mue secret-delete ${s.name} clears it)`}`).join("\n") || "(none)");
+      return out(r, () => r.map((s: any) => `${s.name.padEnd(20)} ${s.set ? `v${s.version}` : "unset"}  ${s.defined ? `${s.delivery === "server" ? "(server only)" : `$${s.var}`}  ${s.description}` : `(not defined, value still stored: mue secret-delete ${s.name} clears it)`}`).join("\n") || "(none)");
     }
     case "secret-set": {
       // The value comes from stdin, never from a flag (shell history).
@@ -1969,7 +2020,7 @@ approved: it goes out now; its thread shows it once sent${r.follow_up_at ? `, th
     }
     case "ticket": {
       const r = await call("auth.tickets", {}, { purpose: id(0, "purpose"), handle: id(1, "handle") });
-      return out(r, () => r.url ?? (r.run ? `${r.command}\n${r.run}` : r.ticket));
+      return out(r, () => r.url ? loginLinks(r) : (r.run ? `${r.command}\n${r.run}` : r.ticket));
     }
     case "logout":
       await call("auth.logout");
@@ -1980,6 +2031,33 @@ approved: it goes out now; its thread shows it once sent${r.follow_up_at ? `, th
       const member = f("member")?.replace(/^@/, "");
       const r = await call("passkeys.list", {}, undefined, { member });
       return out(r, () => r.map((p: any) => `${p.id} ${p.name} (${p.rp_id}) added ${ago(p.created_at)} ago${p.last_used_at ? `, used ${ago(p.last_used_at)} ago` : ""}`).join("\n") || (member ? `(@${member} has no passkeys)` : "(none; add one from the web, signed in over HTTPS)"));
+    }
+    case "identities": {
+      // `--member <handle>`: an admin lists another member's sign-in accounts (an owner's: owners only).
+      const member = f("member")?.replace(/^@/, "");
+      const r = await call("identities.list", {}, undefined, { member });
+      return out(r, () => r.map((i: any) => `${i.id} ${i.title} ${i.email ?? "(no address)"} linked ${ago(i.linked_at)} ago${i.last_sign_in_at ? `, used ${ago(i.last_sign_in_at)} ago` : ""}`).join("\n") || (member ? `(@${member} has no sign-in accounts)` : `(none; link one from the web: ${c.server}/settings)`));
+    }
+    case "identity-unlink": {
+      const r = await call("identities.unlink", { id: id(0, "account id") });
+      return out(r, () => `unlinked; ${r.sessions} session${r.sessions === 1 ? "" : "s"} it began ended`);
+    }
+    case "signups": {
+      const r = await call("signups.list");
+      return out(r, () => r.map((s: any) => `${s.id} ${s.status.padEnd(7)} ${signupLine(s)}${s.status === "denied" ? `; denied by @${s.decided_by} ${ago(s.decided_at)} ago` : ""}`).join("\n") || "(nobody is asking to join)");
+    }
+    case "signup-approve": {
+      only("team", "no-teams");
+      const teams = a.flags.get("team");
+      if (teams && a.flags.has("no-teams")) usage("--team and --no-teams together");
+      const r = await call("signups.approve", { id: id(0, "request id") }, teams ? { teams } : a.flags.has("no-teams") ? { teams: [] } : {});
+      return out(r, () => `@${r.handle} added in ${r.rev}${r.teams.length ? `, in ${r.teams.join(", ")}` : ", in no team"}; tell them to sign in again`);
+    }
+    case "signup-deny":
+      return out(await call("signups.deny", { id: id(0, "request id") }), () => "denied; it stays denied until you reopen it (mue signup-reopen)");
+    case "signup-reopen": {
+      const r = await call("signups.reopen", { id: id(0, "request id") });
+      return out(r, () => (r.admission === "domain_auto" ? "no longer denied; they join at their next sign-in" : "open again"));
     }
     case "passkey-revoke":
       return out(await call("passkeys.revoke", { id: id(0, "passkey") }), () => "removed");
@@ -2038,7 +2116,7 @@ approved: it goes out now; its thread shows it once sent${r.follow_up_at ? `, th
     }
     case "doctor": {
       const r = await call("ops.doctor");
-      return out(r, () => [...Object.entries(r.checks).map(([k, v]) => `${Number(v) ? "!" : "✓"} ${k}: ${v}${k === "failed_threads" && Number(v) ? " (mue failed lists them)" : ""}`), ...r.hosts.map((h: any) => `host ${h.host} last seen ${ago(h.last_seen_at) || "never"}${diskText(h) ? ` · ${diskText(h)}` : ""}`), ...r.kills.map((k: any) => `KILL ${k.id} ${k.mode} ${k.scope_kind}: ${k.reason}`)].join("\n"));
+      return out(r, () => [...Object.entries(r.checks).map(([k, v]) => `${Number(v) ? "!" : "✓"} ${k}: ${v}${k === "failed_threads" && Number(v) ? " (mue failed lists them)" : ""}`), ...(r.sign_in ?? []).map((p: any) => `sign-in ${p.provider}: ${p.accounts} account${p.accounts === 1 ? "" : "s"} not checked since ${ago(p.since)} ago (${p.errors.join(", ")})`), ...r.hosts.map((h: any) => `host ${h.host} last seen ${ago(h.last_seen_at) || "never"}${diskText(h) ? ` · ${diskText(h)}` : ""}`), ...r.kills.map((k: any) => `KILL ${k.id} ${k.mode} ${k.scope_kind}: ${k.reason}`)].join("\n"));
     }
     case "telemetry":
     case "errors":

@@ -4,7 +4,7 @@ import { Schema as S } from "effect";
 import { AdapterKind, OpsSpec, type RunSpec } from "../schema/config.ts";
 import { dirname, joinPath, type Channel, type Snapshot } from "./config.ts";
 import { changedOptions, modelOf, optionsText, runFieldsKey, type RunOptions } from "./run-key.ts";
-import { effectiveRun, readRun } from "./runs.ts";
+import { effectiveRun, readRun, SERVER_ADAPTERS, stepEnvironment } from "./runs.ts";
 
 const opt = S.optionalKey;
 
@@ -13,7 +13,7 @@ export const OptionChangesSpec = S.Record(S.String, S.NullOr(S.Union([S.String, 
 
 /** What a reroute may change: exits, schedules, policies, secrets and every grant but `work` stay the configuration's. */
 export const RerouteFields = S.Struct({
-  /** A whole run, as `mue override` names one; the channel's `options` stay only on its own model, its `environment` and `budget` while the adapter does. */
+  /** A whole run, as `mue override` names one; the channel's `options` stay only on its own model, a cloud runner's `environment` and `budget` while the adapter does; the step's own environment (ADR 0029) always. */
   run: opt(S.Struct({ adapter: AdapterKind, provider: opt(S.String), model: S.String, effort: opt(S.String), options: opt(S.Record(S.String, S.Unknown)) })),
   /** Changes to the options of the run it leaves (the channel's, or `run`'s): the others stay. */
   options: opt(OptionChangesSpec),
@@ -88,7 +88,7 @@ export function reroutedRun(run: RunSpec, f: StoredFields): RunSpec {
   return {
     ...chosen,
     ...(Object.keys(now).length ? { options: now } : {}),
-    ...(same && environment !== undefined ? { environment } : {}),
+    ...((same || !SERVER_ADAPTERS.includes(run.adapter ?? "t3code")) && environment !== undefined ? { environment } : {}),
     ...(same && budget !== undefined ? { budget } : {}),
     workspace: f.workspace ?? workspace,
     ...(f.worktree !== undefined ? { worktree: f.worktree } : worktree !== undefined ? { worktree } : {}),
@@ -99,7 +99,9 @@ export function reroutedRun(run: RunSpec, f: StoredFields): RunSpec {
 /** `ch` of revision `snap`, as configured, under `f`. What does not fit it (a run or a prompt where no agent run is) changes nothing. */
 export function rerouteChannel(snap: Snapshot, ch: Channel, f: StoredFields): Channel {
   const spec = ch.process.run && reroutesRun(f) ? reroutedRun(ch.process.run, f) : ch.process.run;
-  const run = spec && spec !== ch.process.run ? readRun(spec).run : ch.run;
+  const read = spec && spec !== ch.process.run ? readRun(spec).run : ch.run;
+  // The step's own environment stays its own on another adapter, so an override back finds it.
+  const run = read && stepEnvironment(ch.run) !== undefined ? { ...read, environment_fixed: true as const, ...(ch.run!.prepares ? { prepares: true as const } : {}) } : read;
   let prompt = ch.prompt;
   if (ch.process.run && f.prompt !== undefined) {
     const policies = (ch.process.policy ?? []).map((p) => snap.files[joinPath(dirname(ch.file), p)] ?? "");

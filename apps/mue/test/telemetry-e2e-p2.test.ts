@@ -1,13 +1,17 @@
 // P2's normal-use scenarios 12–21 (plan telemetry-p2 "Normal-use scenarios") at small scale, end to end: unmodified
 // PostHog SDKs and `@mue/telemetry` → the gate in process (`createGate`) → the real app's signed ingest → raw rows,
 // the leader's jobs (run here by hand, as the sweeper runs them every minute) → issues, transitions and threads, read
-// through the HTTP routes as members. Scenario 11 (the hand walkthrough) lives with P1's 1–10 in telemetry-e2e.test.ts;
-// P4's 28 (analytics past the minute budget) is here, on the same stack.
+// through the HTTP routes as members. P3's 22 (a real Vite build, its source map uploaded, a symbolicated thread) and P4's 28
+// (analytics past the minute budget) are here too, on the same stack.
 // Deterministic; the `mock` step runs this file 3× in a row (`--rerun-each 3`).
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { PostHog } from "posthog-node";
 import type { Actor } from "../src/domain/access.ts";
+import { uploadBody, walkBuild } from "../src/cli/sourcemaps.ts";
 import { createGate, type Gate, type GateOptions } from "../src/gate/gate.ts";
 import { analytics, init, metrics } from "../src/sdk/telemetry.ts";
 import { jsonPayload, serializeEnvelope } from "../src/telemetry/envelope.ts";
@@ -192,7 +196,7 @@ test("15 canary guard: a guarded 50 % flag and an error loop from flag=on users 
   await emitTransitions(env.ctx);
   expect(await messagesIn(th!.id)).toBe(n + 1);
   expect(await threadsOf(iss.id)).toHaveLength(1);
-  const [msg] = await env.sql<{ body: string }[]>`select body from messages where thread_id = ${th!.id} order by id desc limit 1`;
+  const [msg] = await env.sql<{ body: string }[]>`select body from messages where thread_id = ${th!.id} order by created_at desc limit 1`;
   expect(msg!.body).toContain("**Rollback proposed**");
   expect(msg!.body).toContain("`mue flags set risky --project kill --off`");
   const t = (await ok("bob", "GET", `/v1/telemetry/issues/${iss.id}`)).transitions.filter((x: any) => x.kind === "guard");
@@ -543,6 +547,65 @@ test("S2 the gate's fingerprint bucket counts too: 22 errors of one group in one
   const [iss] = await env.tsql<{ events: number }[]>`select events::int from error_issues where project_id = ${p.id}`;
   const [limited] = await env.tsql<{ n: number }[]>`select coalesce(sum(count), 0)::int as n from ingest_drops where project_id = ${p.id} and reason = 'fingerprint_limited'`;
   expect({ events: iss!.events, limited: limited!.n }).toEqual({ events: 22, limited: 12 });
+}, 30_000);
+
+test("22 a Vite app (sourcemapDebugIds), uploaded then deployed: one issue whose thread shows the original file, line, function and 5 context lines", async () => {
+  // A throw under five shared frames (each checks its result, so no frame is a tail call or inlined).
+  const src = `export interface Line { qty: number; product?: { price: { amount: number } } }
+export function checkout(lines: Line[]): number { const t = total(lines); if (t < 0) throw new RangeError("negative"); return t; }
+function total(lines: Line[]): number { let n = 0; for (const l of lines) n += lineAmount(l); return n; }
+function lineAmount(l: Line): number { const p = unitPrice(l); if (p < 0) throw new RangeError("negative"); return p * l.qty; }
+function unitPrice(l: Line): number { const a = priceOf(l); if (Number.isNaN(a)) throw new TypeError("nan"); return a; }
+function priceOf(l: Line): number {
+  const amount = l.product!.price.amount;
+  return amount;
+}
+export function audit(l: Line): number[] { return [total([l]), lineAmount(l), unitPrice(l), priceOf(l)]; }
+(globalThis as any).__shop = { checkout, audit };
+`;
+  const throwLine = src.split("\n").findIndex((l) => l.includes("l.product!.price.amount")) + 1;
+  // The real path: a stack names it, and the uploaded names must too when TMPDIR is a symlink.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mue-e2e-vite-")));
+  try {
+    const p = await project("vite22");
+    writeFileSync(join(root, "index.html"), `<!doctype html><script type="module" src="./main.ts"></script>`);
+    writeFileSync(join(root, "main.ts"), src);
+    const { build } = await import("vite");
+    const out = join(root, "dist");
+    await build({ root, configFile: false, logLevel: "silent", build: { outDir: out, sourcemap: true, minify: true, modulePreload: { polyfill: false }, rollupOptions: { output: { sourcemapDebugIds: true } } } });
+    // As `mue telemetry sourcemaps upload` sends them.
+    const { artifacts } = await walkBuild(out);
+    expect(artifacts).toHaveLength(1);
+    const up = await app.fetch(new Request("http://test/v1/telemetry/projects/vite22/sourcemaps", {
+      method: "POST", headers: { authorization: `Bearer ${tokens.bob}`, "content-type": "application/json", "content-encoding": "gzip" }, body: uploadBody("vite22", "shop@1", artifacts[0]!) as BodyInit,
+    }));
+    expect([up.status, ((await up.json()) as { status: string }).status]).toEqual([200, "stored"]);
+    await import(join(out, "assets", readdirSync(join(out, "assets")).find((f) => f.endsWith(".js"))!));
+    const s = stack();
+    const client = init({ dsn: p.dsn, release: "shop@1", environment: "production", transport: s.transport, autoCapture: false });
+    client.addBreadcrumb({ category: "ui.action", message: "click Checkout", timestamp: Date.now() / 1000 });
+    try {
+      (globalThis as any).__shop.checkout([{ qty: 1 }]);
+    } catch (e) {
+      client.captureException(e);
+    }
+    expect(await client.flush(10_000)).toBe(true);
+    await s.gate.flush();
+    const [ev] = await env.tsql<{ sym_status: string | null; frames_sym: any }[]>`select sym_status, frames_sym from telemetry.error_events where project_id = ${p.id}`;
+    expect(ev!.sym_status).toBe("ok");
+    expect(ev!.frames_sym[0].frames.at(-1)).toMatchObject({ function: "priceOf", lineno: throwLine, mapped: true });
+    await emitTransitions(env.ctx);
+    const issues = await env.tsql<{ thread_id: string }[]>`select thread_id from telemetry.error_issues where project_id = ${p.id}`;
+    expect(issues).toHaveLength(1);
+    const [msg] = await env.sql<{ body: string }[]>`select body from messages where thread_id = ${issues[0]!.thread_id} order by created_at, id limit 1`;
+    expect(msg!.body).toMatch(new RegExp(`at priceOf \\(\\S*main\\.ts:${throwLine}:`));
+    // 5 lines before, the line, 5 after.
+    expect(msg!.body.split("\n").filter((l) => /^ {4}[ >] +\d+ \| /.test(l)).slice(0, 11)).toHaveLength(11);
+    expect(msg!.body).toMatch(new RegExp(`> +${throwLine} \\|   const amount = l\\.product!\\.price\\.amount;`));
+    expect(msg!.body).toContain("ui.action: click Checkout");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }, 30_000);
 
 test("28 a flood past analytics.events_per_minute from two keys: both refused with retry_after.analytics, every refusal counted, @mue/telemetry backs off, errors unaffected", async () => {

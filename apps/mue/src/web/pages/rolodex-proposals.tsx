@@ -19,7 +19,8 @@ const verb = (proposals: readonly Proposal[]) => (proposals.some((p) => p.agent)
 const groupOfTag = (tag: string) => tag.slice(0, tag.indexOf(":") + 1);
 
 interface Pick { off?: boolean; text?: string; open?: boolean }
-interface Done { r: Decided; from: string; ids: string[] }
+/** `redid`: when the undo that was taken back was made. */
+interface Done { r: Decided; from: string; ids: string[]; redid?: string[] }
 
 /**
  * The cards as this page has them: what was ticked, changed and decided here is kept beside what the server lists, so a
@@ -34,9 +35,13 @@ export function createProposals(cards: () => readonly ProposalCard[] | undefined
     const fresh = ids.split(" ").filter((id) => id && !order().includes(id));
     if (fresh.length) setOrder([...order(), ...fresh]);
   }));
-  // A decision someone took back is over: its proposals wait again.
+  // A decision someone took back is over: its proposals wait again. After a Redo the list may still be the one from before
+  // it (a live update's read can replace the one Redo asked for), and the undo in it is the one that was taken back.
   createEffect(() => {
-    for (const c of cards() ?? []) if (done[c.contact.id] && c.proposals.some((p) => p.undone?.change === done[c.contact.id]!.r.change)) setDone(c.contact.id, undefined);
+    for (const c of cards() ?? []) {
+      const d = done[c.contact.id];
+      if (d && c.proposals.some((p) => p.undone?.change === d.r.change && !d.redid?.includes(String(p.undone.at)))) setDone(c.contact.id, undefined);
+    }
   });
   /** What still waits for one person: not what was decided here a moment ago. */
   const card = (id: string): ProposalCard | undefined => {
@@ -102,14 +107,13 @@ export function createProposals(cards: () => readonly ProposalCard[] | undefined
       return wrong;
     }
   };
-  /** The undone decision again. The cards are read first: until then they still say it is undone. */
+  /** The undone decision again. */
   const redo = async (id: string, change: string): Promise<string> => {
-    const back = card(id)!.proposals.filter((p) => p.undone?.change === change), ids = back.map((p) => p.id), from = `${verb(back)} by ${by(back)}`;
+    const back = card(id)!.proposals.filter((p) => p.undone?.change === change), ids = back.map((p) => p.id), redid = back.map((p) => String(p.undone!.at)), from = `${verb(back)} by ${by(back)}`;
     try {
       const r = await api<Decided>("email.contacts.redo", { id: change });
-      say("");
+      batch(() => { say(""); setDone(id, { r, from, ids, redid }); });
       await refetch();
-      setDone(id, { r, from, ids });
       return "";
     } catch (e) {
       return failed(e);

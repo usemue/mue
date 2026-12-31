@@ -1,16 +1,15 @@
 // A run's model options (ADR 0023): `process.run.options`, `mue reroute --option`, `mue override --option`. What a
-// wrapper advertises, which runs match it, what is refused and what `why` says, and the rollback.
+// wrapper advertises, which runs match it, what is refused and what `why` says.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { parse } from "yaml";
 import type { Actor } from "../src/domain/access.ts";
 import { compile, ConfigError } from "../src/domain/config.ts";
 import { Problem } from "../src/domain/problem.ts";
 import { configOf, onModel, reroutedRun } from "../src/domain/reroute.ts";
-import { droppedOptions } from "../src/domain/run-adapters.ts";
 import { advertRuns, changedOptions, joinOptions, optionProblem, optionsByModel, optionsText, optionValue, parseOption, type RunOption, withOptions } from "../src/domain/run-key.ts";
 import type { RunSpec } from "../src/schema/config.ts";
 import { authenticate, createSession, issueTicket } from "../src/server/auth.ts";
-import { active, createDraft, dropReroutes, dropRunOptions, dropRunOverrides, mergeDraft, snapshotFor } from "../src/server/config.ts";
+import { active, createDraft, mergeDraft } from "../src/server/config.ts";
 import * as content from "../src/server/content.ts";
 import { buildApp } from "../src/server/http.ts";
 import { why } from "../src/server/ops.ts";
@@ -546,36 +545,4 @@ describe("the CLI", () => {
       server.stop(true);
     }
   }, 60_000);
-});
-
-describe("rolling back", () => {
-  test("the options come out of T3 Code's runs, comments kept, and nothing else changes", () => {
-    const files = {
-      "channels/a/channel.yaml": "process:\n  # why\n  run: { adapter: t3code, model: m, options: { fastMode: true }, effort: high } # keep\n",
-      "channels/_base.yaml": "process:\n  run:\n    options:\n      fastMode: true\n    model: m\n",
-      "channels/b/channel.yaml": "process:\n  run: { options: { fastMode: true } }\n",
-      "channels/c/channel.yaml": "process:\n  run: { adapter: t3code, model: m }\n",
-    };
-    const out = droppedOptions(files);
-    expect(Object.keys(out).sort()).toEqual(["channels/_base.yaml", "channels/a/channel.yaml", "channels/b/channel.yaml"]);
-    expect(out["channels/a/channel.yaml"]).toContain("# why");
-    expect(out["channels/a/channel.yaml"]).toContain("# keep");
-    expect(parse(out["channels/a/channel.yaml"]!).process.run).toEqual({ adapter: "t3code", model: "m", effort: "high" });
-    expect(parse(out["channels/b/channel.yaml"]!).process.run).toEqual({});
-  });
-
-  for (const [name, drop] of [["drop-run-options", dropRunOptions], ["drop-reroutes", dropReroutes], ["drop-run-overrides", dropRunOverrides]] as const) {
-    test(`${name} takes them out of every stored revision, pinned ones too`, async () => {
-      await apply({ "channels/opts/fast/channel.yaml": channel("fast", "{ fastMode: true }") });
-      const pinned = await post("opts/fast");
-      const [{ rev } = { rev: "" }] = await env.sql<{ rev: string }[]>`select config_rev rev from threads where id = ${pinned}`;
-      await apply({ "channels/opts/fast/channel.yaml": channel("fast", "{ ultracode: true }") });
-      expect((await drop(env.ctx)).revisions).toBeGreaterThan(1);
-      const left = await env.sql<{ id: string }[]>`select id from config_revisions where files::text ~ 'fastMode|ultracode'`;
-      expect(left).toHaveLength(0);
-      env.ctx.snapshots.clear();
-      expect((await snapshotFor(env.ctx, rev)).channels.get("ch_opfast")!.run!.options).toEqual({});
-      expect((await drop(env.ctx)).revisions).toBe(0);
-    });
-  }
 });

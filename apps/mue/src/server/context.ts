@@ -22,6 +22,8 @@ export interface Ctx {
   telemetryWake: () => void;
   /** Email's SES adapter options (ADR 0019): set by tests to reach the mock; production leaves them unset (the real AWS). */
   emailOptions?: SesOptions;
+  /** How sign-in providers are reached (ADR 0030): set by tests, to answer as one; production leaves it unset. */
+  ssoFetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** The domain live previews are served from (ADR 0022, `MUE_PREVIEW_DOMAIN`); unset, previews are off. */
   previewDomain?: string;
   /** The port the preview gateway listens on, once it does. */

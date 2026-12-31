@@ -22,7 +22,8 @@ Object.assign(globalThis, {
 });
 // The router's server build delegates DOM events when it loads; the store needs none of it (the Shell owns the guard).
 void mock.module("@solidjs/router", () => ({ useBeforeLeave: () => {}, useLocation: () => ({}) }));
-const { docKeyOfUrl, session, AUTOSAVE_MS } = await import("../src/web/doc-session-store.ts");
+const { docKeyOfUrl, session, AUTOSAVE } = await import("../src/web/doc-session-store.ts");
+AUTOSAVE.ms = 100;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn: () => boolean, ms = 5_000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) return false; await wait(20); } return true; };
 const count = (what: string) => calls.filter((c) => c === what).length;
@@ -33,14 +34,14 @@ test("F8 / QA-261-04: a 503 save whose receipts all answer 503 is one write and 
   const d = session.draftFor(k, "f8.md")!;
   session.edit(d.key, d.text.replace("Body.", "Body, edited."));
   // The autosave sends it; the answer is a 503 (unknown), and the receipt asked for it is a 503 too.
-  expect(await until(() => d.receiptError !== null, AUTOSAVE_MS + 3_000)).toBe(true);
+  expect(await until(() => d.receiptError !== null, AUTOSAVE.ms + 3_000)).toBe(true);
   // Three autosave intervals more: nothing is sent by itself.
-  await wait(AUTOSAVE_MS * 3 + 500);
+  await wait(AUTOSAVE.ms * 3 + 200);
   expect([count("PUT /v1/docs/file"), count("GET /v1/docs/receipt")]).toEqual([1, 1]);
   // The next edit asks the receipt again (once).
   session.edit(d.key, d.text.replace("Body, edited.", "Body, edited again."));
   expect(await until(() => count("GET /v1/docs/receipt") === 2)).toBe(true);
-  await wait(AUTOSAVE_MS * 3 + 500);
+  await wait(AUTOSAVE.ms * 3 + 200);
   expect([count("PUT /v1/docs/file"), count("GET /v1/docs/receipt")]).toEqual([1, 2]);
   // Mod-S asks it again too.
   session.requestSave(d.key, true);

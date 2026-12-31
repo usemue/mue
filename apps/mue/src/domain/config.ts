@@ -1,21 +1,23 @@
 // The configuration compiler: a complete file bundle in, an immutable snapshot out.
 // Pure: no database, no clock. The server caches snapshots by revision ID only (a draft's candidate tree is compiled per request).
-import { parse as parseYaml } from "yaml";
 import {
   AttentionFile, BaseFile, ChannelFile, ConnectorsFile, RunnersFile, EmailFile, EmailRoutesFile, GRANT_KEYS, InstallationFile, LeadTemplateMeta, MemberFile, ReposFile, SecretsFile, TaxonomyFile, TeamsFile, type SecretDef,
   decode, type AccessSpec, type AdapterKind, type ExitSpec, type GrantKey, type MemberFile as MemberFileT,
   type OpsSpec, type ProcessSpec, type SuccessorSpec, type TranscriptLevel,
 } from "../schema/config.ts";
+import { borrow, parse as parseYaml, sizeOf, VALUE, type Borrowed } from "./config-yaml.ts";
 import { compileDatabases, type Database } from "./databases.ts";
 import { buildTable, DCV_LOCALS, EMAIL_LOCAL, patternLive, splitPattern, type EmailRoute, type RouteTable } from "./email-routes.ts";
+import { compileEnvironments, type Environment, lacksWorktree, prepareScript } from "./environments.ts";
 import { compileTelemetry } from "./telemetry.ts";
 import type { TelemetryPolicy } from "../telemetry/protocol.ts";
 import type { TagGroupDecl } from "./doc-tags.ts";
+import { compileEmails, compileSso, type SsoProvider } from "./sso.ts";
 import { COMPANY, DEFAULT_GROUPS, ROLE, slug, type ContactGroup } from "./rolodex.ts";
 import { sha256 } from "./ids.ts";
 import { BUILTIN_LEAD } from "./lead-default.ts";
 import type { Reroute } from "./reroute.ts";
-import { DEVIN_MODEL, DEVIN_MODES, effectiveRun, hashedProcess, type LeadRun, readLeadRun, readRun, SERVER_ADAPTERS, type Run, wholeAmount } from "./runs.ts";
+import { DEVIN_MODEL, DEVIN_MODES, effectiveRun, hashedProcess, type LeadRun, readLeadRun, readRun, SERVER_ADAPTERS, stepEnvironment, type Run, wholeAmount } from "./runs.ts";
 import { RUNTIME_MODES } from "./runtime-mode.ts";
 
 export type Files = Record<string, string>;
@@ -99,11 +101,15 @@ export interface Snapshot {
   teams: Map<string, Team>;
   hidden: Map<string, string[]>; // member id -> hidden channel ids
   installation: { name: string; default_owner?: string; resolver?: string; leads?: string; own_agents?: { kinds: readonly string[]; policy?: "local_only" | "local_first" | "cloud"; setup_guidance?: string; hosted?: { runner: string; budget: { max: number | "unlimited"; warn_at?: number } } } };
+  /** Sign-in providers by name (`auth:` in ops/installation.yaml, ADR 0030). */
+  sso: Map<string, SsoProvider>;
   /** Lead templates by name (ADR 0009). */
   leadTemplates: Map<string, LeadTemplate>;
   skill: Files; // skills/mue/** bundle
   /** `databases/<name>.yaml` by name (ADR 0012). */
   databases: Map<string, Database>;
+  /** `environments/<name>/` by name (ADR 0029): the valid ones. A mistake is refused before it is stored, but an older server took any. */
+  environments: Map<string, Environment>;
   /** `telemetry/<slug>.yaml` by project slug (ADR 0018, D11). A project with no file runs with `defaultPolicy`. */
   telemetry: Map<string, TelemetryPolicy>;
   secrets: Map<string, SecretDef & { var: string }>;
@@ -220,8 +226,18 @@ export const stillHosted = (snap: Pick<Snapshot, "runners" | "installation">, ho
 
 export class ConfigError extends Error {
   constructor(public readonly invalid: { path: string; message: string }[]) {
-    super(invalid.map((i) => `${i.path}: ${i.message}`).join("\n"));
+    super(shortened(invalid).map((i) => `${i.path}: ${i.message}`).join("\n"));
   }
+}
+
+/**
+ * Problems to show: a message quotes what a file says, and one long name may be quoted in thousands, so long ones are
+ * cut, and so is the list.
+ */
+export function shortened(list: { path: string; message: string }[]): { path: string; message: string }[] {
+  const cut = (s: string) => (s.length > 1_000 ? `${s.slice(0, 1_000)}…` : s);
+  const out = list.slice(0, 1_000).map((i) => ({ path: cut(i.path), message: cut(i.message) }));
+  return list.length > out.length ? [...out, { path: "", message: `and ${list.length - out.length} more problems` }] : out;
 }
 
 const LATER_PHASE: Record<string, string> = {
@@ -300,10 +316,10 @@ export function parseDuration(s: string): number {
   return n * { s: 1, m: 60, h: 3600, d: 86400 }[m[2] as "s" | "m" | "h" | "d"] * 1000;
 }
 
-function readYaml(files: Files, path: string): unknown {
+function readYaml(files: Files, path: string, borrowed: Borrowed | undefined): unknown {
   const text = files[path];
   if (text === undefined) throw new Error(`missing file ${path}`);
-  return parseYaml(text) ?? {};
+  return parseYaml(text, borrowed) ?? {};
 }
 
 /** The topmost sensitive ancestor of a channel, or null: the boundary nothing crosses. */
@@ -356,11 +372,14 @@ export function leadChannel(snap: Pick<Snapshot, "channels" | "byPath" | "instal
 /**
  * `fresh`: the bundle is new configuration being accepted (a draft, validate, a merge), not a stored revision: shapes
  * only old revisions may hold are refused (a channel's `ops.email`, ADR 0021; a `process.run` that names no `adapter`,
- * ADR 0023; a database's Unix socket `host`, ADR 0012) where it adds or changes them against `prior`, the revision it
- * would replace. Stored revisions always compile as they did.
+ * ADR 0023; a database's Unix socket `host`, ADR 0012; a mistake under `environments/`, or a run's `environment`
+ * that is not defined there, ADR 0029) where it adds or changes them against `prior`, the revision it would replace.
+ * Stored revisions always compile as they did.
  */
 export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?: Snapshot } = {}): Snapshot {
   const invalid: { path: string; message: string }[] = [];
+  // A stored revision is not counted: it still compiles.
+  const borrowed: Borrowed | undefined = o.fresh ? { size: 0 } : undefined;
   const attempt = <T>(path: string, fn: () => T): T | undefined => {
     try {
       return fn();
@@ -377,7 +396,7 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
   for (const path of Object.keys(files).sort()) {
     const m = /^people\/members\/([a-z0-9][a-z0-9-]*)\.yaml$/.exec(path);
     if (!m) continue;
-    const raw = attempt(path, () => readYaml(files, path));
+    const raw = attempt(path, () => readYaml(files, path, borrowed));
     const file = raw === undefined ? undefined : attempt(path, () => decode(MemberFile, raw));
     if (!file) continue;
     const handle = m[1]!;
@@ -388,7 +407,7 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
   }
   const teams = new Map<string, Team>();
   if (files["people/teams.yaml"] !== undefined) {
-    const t = attempt("people/teams.yaml", () => decode(TeamsFile, readYaml(files, "people/teams.yaml")));
+    const t = attempt("people/teams.yaml", () => decode(TeamsFile, readYaml(files, "people/teams.yaml", borrowed)));
     for (const [name, v] of Object.entries(t?.teams ?? {})) {
       teams.set(name, { title: v.title ?? name, ...(v.owner_channel ? { owner_channel: v.owner_channel } : {}), ...(v.manager ? { manager: v.manager } : {}) });
       if (v.manager && !byHandle.has(v.manager)) invalid.push({ path: "people/teams.yaml", message: `team '${name}': unknown manager '${v.manager}'` });
@@ -437,11 +456,12 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
       }
     }
   }
+  compileEmails(members.values(), invalid);
   const reports = orgReports(members, byHandle, teams, invalid);
   for (const path of Object.keys(files)) {
     const m = /^people\/attention\/([a-z0-9][a-z0-9-]*)\.yaml$/.exec(path);
     if (!m) continue;
-    const a = attempt(path, () => decode(AttentionFile, readYaml(files, path)));
+    const a = attempt(path, () => decode(AttentionFile, readYaml(files, path, borrowed)));
     const id = byHandle.get(m[1]!);
     if (!id) invalid.push({ path, message: `no member '${m[1]}'` });
     else hidden.set(id, [...(a?.hidden_channels ?? [])]);
@@ -450,16 +470,17 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
     invalid.push({ path: "people/members", message: "at least one owner is required" });
   }
   const installation = files["ops/installation.yaml"] !== undefined
-    ? attempt("ops/installation.yaml", () => decode(InstallationFile, readYaml(files, "ops/installation.yaml"))) ?? {}
+    ? attempt("ops/installation.yaml", () => decode(InstallationFile, readYaml(files, "ops/installation.yaml", borrowed))) ?? {}
     : {};
 
   // Channels: read files, resolve bases, build the tree.
   interface Raw { file: string; path: string; data: ReturnType<typeof decode<ChannelFile>> }
   const raws: Raw[] = [];
+  const bases: Bases = new Map();
   for (const file of Object.keys(files).sort()) {
     const m = /^channels\/(.+)\/channel\.yaml$/.exec(file);
     if (!m) continue;
-    const raw = attempt(file, () => readYaml(files, file));
+    const raw = attempt(file, () => readYaml(files, file, borrowed));
     if (raw === undefined) continue;
     const later: { path: string; message: string }[] = [];
     findLaterPhaseKeys(raw, file, later);
@@ -467,7 +488,7 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
       invalid.push(...later);
       continue;
     }
-    const merged = attempt(file, () => resolveExtends(files, file, raw, new Set([file])));
+    const merged = attempt(file, () => resolveExtends(files, file, raw, new Set([file]), bases, borrowed).value);
     if (merged === undefined) continue;
     const data = attempt(file, () => decode(ChannelFile, merged));
     if (data) raws.push({ file, path: m[1]!, data });
@@ -503,10 +524,14 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
     if (parent?.sensitive && access.sensitive === false) {
       invalid.push({ path: r.file, message: "access.sensitive cannot be unset below a sensitive channel" });
     }
+    // What a channel takes from its parent counts as what it takes from a base. Past the limit it takes nothing, and
+    // the configuration is refused.
+    const lists = parent ? [parent.secretNames, ...GRANT_KEYS.map((k) => parent.grants[k])] : [];
+    const giver = !borrowed || attempt(r.file, () => (borrow(borrowed, lists.reduce((n, l) => n + VALUE * l.length, 0)), true)) ? parent : undefined;
     const grants = {} as Record<GrantKey, string[]>;
     for (const key of GRANT_KEYS) {
       const own = access.grants?.[key];
-      grants[key] = own ? [...own] : parent ? [...parent.grants[key]] : key === "read" || key === "post" || key === "reply" ? ["role:member"] : [];
+      grants[key] = own ? [...own] : giver ? [...giver.grants[key]] : key === "read" || key === "post" || key === "reply" ? ["role:member"] : [];
     }
     if (restricted) for (const key of GRANT_KEYS) if (key !== "work" && key !== "overflow") grants[key] = ["role:admin"];
     const ownProject = r.data.project;
@@ -557,7 +582,7 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
       restricted,
       sensitive,
       capabilities: [...(access.capabilities ?? [])],
-      secretNames: [...(access.secrets ?? parent?.secretNames ?? [])],
+      secretNames: [...(access.secrets ?? giver?.secretNames ?? [])],
       run,
       runKey: process.script ? "script" : run ? effectiveRun(run).key : null,
       runWorkspace: process.script ? "_none" : run?.workspace ?? "_none",
@@ -567,13 +592,18 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
     });
   }
 
-  // Secrets: definitions and grants only, never values. First build delivers by env.
+  // Secrets: definitions and grants only, never values.
   const secrets = new Map<string, SecretDef & { var: string }>();
   if (files["secrets.yaml"] !== undefined) {
-    const defs = attempt("secrets.yaml", () => decode(SecretsFile, readYaml(files, "secrets.yaml"))) ?? {};
+    const defs = attempt("secrets.yaml", () => decode(SecretsFile, readYaml(files, "secrets.yaml", borrowed))) ?? {};
     for (const [name, def] of Object.entries(defs)) {
       if (!SECRET_NAME.test(name)) invalid.push({ path: "secrets.yaml", message: `secret name '${name}': lower-case words and dashes` });
-      if ((def.delivery ?? "env") !== "env") invalid.push({ path: "secrets.yaml", message: `${name}: delivery '${def.delivery}' is not available yet (env only)` });
+      if (def.delivery === "egress" || def.delivery === "broker") invalid.push({ path: "secrets.yaml", message: `${name}: delivery '${def.delivery}' is not available yet (env or server)` });
+      if (def.delivery === "server") {
+        // Only Mue itself reads it: what would hand it to a run or a person contradicts that.
+        for (const k of ["use", "reveal"] as const) if (def.grants?.[k]?.length) invalid.push({ path: "secrets.yaml", message: `${name}: delivery 'server' takes no ${k} grant: only Mue itself uses the value` });
+        for (const k of ["agent_visible", "script_env"] as const) if (def[k]) invalid.push({ path: "secrets.yaml", message: `${name}: delivery 'server' takes no ${k}: no run gets the value` });
+      }
       for (const [k, list] of Object.entries(def.grants ?? {})) {
         for (const p of list ?? []) if (!PRINCIPAL.test(p) || (p.startsWith("member:") && !byHandle.has(p.slice(7)))) invalid.push({ path: "secrets.yaml", message: `${name}: grant ${k}: invalid principal '${p}'` });
       }
@@ -583,11 +613,13 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
     }
   }
 
+  const sso = compileSso(installation.auth?.providers ?? {}, teams, secrets, (message) => invalid.push({ path: "ops/installation.yaml", message }));
+
   const pathRules: Snapshot["pathRules"] = [];
   const docTags: Snapshot["docTags"] = [];
   const contacts: Snapshot["contacts"] = { groups: [...DEFAULT_GROUPS], ignore: [], agents: [] };
   if (files["taxonomy/tags.yaml"] !== undefined) {
-    const tax = attempt("taxonomy/tags.yaml", () => decode(TaxonomyFile, readYaml(files, "taxonomy/tags.yaml"))) ?? {};
+    const tax = attempt("taxonomy/tags.yaml", () => decode(TaxonomyFile, readYaml(files, "taxonomy/tags.yaml", borrowed))) ?? {};
     for (const [key, rule] of Object.entries(tax.paths ?? {})) {
       const m = /^([a-z0-9-]+):(.+)$/.exec(key);
       if (!m || m[1] !== "workspace" || m[2]!.includes("..") || m[2]!.startsWith("/")) {
@@ -637,7 +669,7 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
 
   const remotes: Snapshot["remotes"] = [];
   if (files["repos.yaml"] !== undefined) {
-    const r = attempt("repos.yaml", () => decode(ReposFile, readYaml(files, "repos.yaml"))) ?? {};
+    const r = attempt("repos.yaml", () => decode(ReposFile, readYaml(files, "repos.yaml", borrowed))) ?? {};
     for (const rm of r.remotes ?? []) {
       // ssh or https Git URLs only; never a local path or an option-looking argument.
       if (!/^(git@[\w.-]+:[\w./-]+|https:\/\/[\w.-]+\/[\w./-]+|ssh:\/\/[\w@.:-]+\/[\w./-]+|file:\/\/\/[\w./-]+)$/.test(rm.url)) invalid.push({ path: "repos.yaml", message: `remote ${rm.name}: '${rm.url}' is not an ssh, https or file:/// Git URL` });
@@ -648,21 +680,22 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
     }
   }
 
-  const leadTemplates = compileLeadTemplates(files, invalid);
+  const leadTemplates = compileLeadTemplates(files, invalid, borrowed);
   // A project needs no template: without `policies/leads/default.md`, `default` is the built-in one.
   if (!leadTemplates.has("default")) leadTemplates.set("default", BUILTIN_LEAD);
-  const databases = compileDatabases(files, byHandle, teams, secrets, invalid, o.fresh ? { prior: o.prior } : null);
-  const telemetry = compileTelemetry(files, { channels, byPath }, invalid);
+  const databases = compileDatabases(files, byHandle, teams, secrets, invalid, o.fresh ? { prior: o.prior } : null, borrowed);
+  const environments = compileEnvironments(files, invalid, o.fresh ? { prior: o.prior?.files ?? {} } : null, borrowed);
+  const telemetry = compileTelemetry(files, { channels, byPath }, invalid, borrowed);
   const connectors = files["ops/connectors.yaml"] === undefined ? new Map<string, Connector>()
-    : compileConnectors(attempt("ops/connectors.yaml", () => decode(ConnectorsFile, readYaml(files, "ops/connectors.yaml"))) ?? {}, secrets, invalid);
+    : compileConnectors(attempt("ops/connectors.yaml", () => decode(ConnectorsFile, readYaml(files, "ops/connectors.yaml", borrowed))) ?? {}, secrets, invalid);
 
   const runners = files["ops/runners.yaml"] === undefined ? new Map<string, Runner>()
-    : compileRunners(attempt("ops/runners.yaml", () => decode(RunnersFile, readYaml(files, "ops/runners.yaml"))) ?? {}, { members, byHandle, secrets, installation }, invalid);
+    : compileRunners(attempt("ops/runners.yaml", () => decode(RunnersFile, readYaml(files, "ops/runners.yaml", borrowed))) ?? {}, { members, byHandle, secrets, installation }, invalid);
 
-  const email = compileEmail(files, channels, byPath, secrets, invalid, attempt, o.fresh ? { prior: o.prior } : null);
+  const email = compileEmail(files, channels, byPath, secrets, invalid, attempt, o.fresh ? { prior: o.prior } : null, borrowed);
 
   const snap: Snapshot = {
-    rev, files, channels, byPath, members, byHandle, reports, teams, hidden, secrets, pathRules, docTags, contacts, remotes, leadTemplates, databases, telemetry, connectors, runners, email,
+    rev, files, channels, byPath, members, byHandle, reports, teams, hidden, secrets, sso, pathRules, docTags, contacts, remotes, leadTemplates, databases, environments, telemetry, connectors, runners, email,
     installation: {
       name: installation.name ?? "Mue", ...(installation.default_owner ? { default_owner: installation.default_owner } : {}),
       ...(installation.resolver ? { resolver: installation.resolver } : {}), ...(installation.leads ? { leads: installation.leads } : {}),
@@ -676,7 +709,17 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
   for (const ch of channels.values()) {
     validateChannel(snap, ch, invalid);
     for (const n of [...ch.secretNames, ...(ch.process.secrets ?? [])]) if (!secrets.has(n)) invalid.push({ path: ch.file, message: `unknown secret '${n}'` });
+      else if (secrets.get(n)!.delivery === "server") invalid.push({ path: ch.file, message: `secret '${n}' is Mue's own (delivery: server): no channel names it` });
     for (const n of ch.process.secrets ?? []) if (!ch.secretNames.includes(n)) invalid.push({ path: ch.file, message: `process.secrets '${n}' must also be in access.secrets` });
+    const env = o.fresh ? stepEnvironment(ch.run) : undefined;
+    // A channel that named it before, when it was not defined either, is no change's mistake.
+    const before = o.prior && !o.prior.environments.has(env ?? "") ? stepEnvironment(o.prior.channels.get(ch.id)?.run) : undefined;
+    if (env !== undefined && !environments.has(env) && env !== before) invalid.push({ path: ch.file, message: `process.run.environment '${env}' is not defined: it needs environments/${env}/ with its environment.yaml and build.sh` });
+    if (ch.run && prepareScript(files, ch.run) !== undefined) ch.run = { ...ch.run, prepares: true };
+    const was = o.prior?.channels.get(ch.id)?.run;
+    if (o.fresh && lacksWorktree(ch.run) && !(lacksWorktree(was) && stepEnvironment(was) === env)) {
+      invalid.push({ path: ch.file, message: `environment '${env}' has a prepare.sh, which runs only in a worktree of the step's own: set process.run.worktree: true` });
+    }
   }
   if (installation.default_owner && !byHandle.has(installation.default_owner)) {
     invalid.push({ path: "ops/installation.yaml", message: `unknown default_owner '${installation.default_owner}'` });
@@ -714,7 +757,7 @@ export function compile(rev: string, files: Files, o: { fresh?: boolean; prior?:
  * Lead templates (ADR 0009): every `policies/leads/<name>.md`. Front matter names it (`title`, a one-line
  * `description`, optional `model` and `effort`, or a whole `run`); the body, which must not be empty, is the lead's standing prompt.
  */
-function compileLeadTemplates(files: Files, invalid: { path: string; message: string }[]): Map<string, LeadTemplate> {
+function compileLeadTemplates(files: Files, invalid: { path: string; message: string }[], borrowed: Borrowed | undefined): Map<string, LeadTemplate> {
   const out = new Map<string, LeadTemplate>();
   for (const path of Object.keys(files).sort()) {
     if (!path.startsWith("policies/leads/")) continue;
@@ -730,7 +773,7 @@ function compileLeadTemplates(files: Files, invalid: { path: string; message: st
     }
     let meta: typeof LeadTemplateMeta.Type;
     try {
-      meta = decode(LeadTemplateMeta, parseYaml(fm[1]!) ?? {});
+      meta = decode(LeadTemplateMeta, parseYaml(fm[1]!, borrowed) ?? {});
     } catch (e) {
       invalid.push({ path, message: e instanceof Error ? e.message.replace(/^SchemaError\(|\)$/g, "") : String(e) });
       continue;
@@ -808,12 +851,44 @@ function orgReports(members: Map<string, Member>, byHandle: Map<string, string>,
   return reports;
 }
 
-function resolveExtends(files: Files, file: string, raw: unknown, seen: Set<string>): unknown {
-  if (!isPlainObject(raw) || typeof raw["extends"] !== "string") return raw;
+/** The bases read so far in one compile, resolved, or why one is refused. Shared by every file that extends one: never written to. */
+type Bases = Map<string, { base: unknown; size: number; chain: number } | { refused: unknown }>;
+/** The most bases extending one another below a new file: each is a recursion, and an older server copies the whole chain at each. */
+const MAX_CHAIN = 10;
+
+/** `raw` with what it extends, and how many bases that is in a row. `seen`: `file` and those that led to it. */
+function resolveExtends(files: Files, file: string, raw: unknown, seen: Set<string>, bases: Bases, borrowed: Borrowed | undefined): { value: unknown; chain: number } {
+  if (!isPlainObject(raw) || typeof raw["extends"] !== "string") return { value: raw, chain: 0 };
   const basePath = joinPath(dirname(file), raw["extends"]);
   if (seen.has(basePath)) throw new Error(`extends cycle through ${basePath}`);
   if (!/\/_[^/]+\.yaml$/.test(basePath)) throw new Error(`extends must name a _*.yaml base (got ${basePath})`);
-  const baseRaw = readYaml(files, basePath);
+  let read = bases.get(basePath);
+  // Those above, and this one with those below it when they are known: the same limit whichever file is read first.
+  const chain = seen.size - 1 + (read && "chain" in read ? read.chain : 1);
+  if (borrowed && chain > MAX_CHAIN) throw new Error(`more than ${MAX_CHAIN} bases extend one another`);
+  if (!read) {
+    try {
+      seen.add(basePath);
+      const { value: base, chain: below } = resolveBase(files, basePath, seen, bases, borrowed);
+      seen.delete(basePath);
+      read = { base, size: borrowed ? sizeOf(base) : 0, chain: below + 1 };
+    } catch (refused) {
+      read = { refused };
+    }
+    bases.set(basePath, read);
+  }
+  if ("refused" in read) throw read.refused;
+  if (borrowed) borrow(borrowed, read.size);
+  const { base } = read;
+  const { extends: _drop, ...rest } = raw;
+  void _drop;
+  const merged = deepMerge(isPlainObject(base) ? { ...base, extends: undefined } : {}, rest);
+  if (isPlainObject(merged)) delete merged["extends"];
+  return { value: merged, chain: read.chain };
+}
+
+function resolveBase(files: Files, basePath: string, seen: Set<string>, bases: Bases, borrowed: Borrowed | undefined): { value: unknown; chain: number } {
+  const baseRaw = readYaml(files, basePath, borrowed);
   decode(BaseFile, baseRaw);
   // Asset paths resolve relative to the declaring file: make the base's absolute.
   const proc = isPlainObject(baseRaw) && isPlainObject(baseRaw["process"]) ? baseRaw["process"] : null;
@@ -822,12 +897,7 @@ function resolveExtends(files: Files, file: string, raw: unknown, seen: Set<stri
     for (const k of ["prompt", "script"]) if (k in proc) proc[k] = abs(proc[k]);
     if (Array.isArray(proc["policy"])) proc["policy"] = proc["policy"].map(abs);
   }
-  const base = resolveExtends(files, basePath, baseRaw, new Set([...seen, basePath]));
-  const { extends: _drop, ...rest } = raw;
-  void _drop;
-  const merged = deepMerge(isPlainObject(base) ? { ...base, extends: undefined } : {}, rest);
-  if (isPlainObject(merged)) delete merged["extends"];
-  return merged;
+  return resolveExtends(files, basePath, baseRaw, seen, bases, borrowed);
 }
 
 function inheritOps(parent: Channel | undefined, own: OpsSpec): Channel["ops"] {
@@ -978,9 +1048,9 @@ function compileRunners(defs: typeof RunnersFile.Type, at: Pick<Snapshot, "membe
  * (`fresh`) may keep a channel's binding as `prior` has it, until an admin merges the move, but never add or change one;
  * and no revision may hold both shapes, so no address is bound in two places.
  */
-function compileEmail(files: Files, channels: Map<string, Channel>, byPath: Map<string, string>, secrets: Snapshot["secrets"], invalid: { path: string; message: string }[], attempt: <T>(path: string, fn: () => T) => T | undefined, fresh: { prior: Snapshot | undefined } | null): EmailSetup | null {
+function compileEmail(files: Files, channels: Map<string, Channel>, byPath: Map<string, string>, secrets: Snapshot["secrets"], invalid: { path: string; message: string }[], attempt: <T>(path: string, fn: () => T) => T | undefined, fresh: { prior: Snapshot | undefined } | null, borrowed: Borrowed | undefined): EmailSetup | null {
   const at = "ops/email.yaml";
-  const def = files[at] === undefined ? undefined : attempt(at, () => decode(EmailFile, readYaml(files, at)));
+  const def = files[at] === undefined ? undefined : attempt(at, () => decode(EmailFile, readYaml(files, at, borrowed)));
   const err = (message: string) => invalid.push({ path: at, message });
   let setup: Omit<EmailSetup, "routes"> | null = null;
   if (def) {
@@ -1067,7 +1137,7 @@ function compileEmail(files: Files, channels: Map<string, Channel>, byPath: Map<
   }
 
   const perr = (message: string) => invalid.push({ path: tableFile, message });
-  const t = attempt(tableFile, () => decode(EmailRoutesFile, readYaml(files, tableFile))) ?? {};
+  const t = attempt(tableFile, () => decode(EmailRoutesFile, readYaml(files, tableFile, borrowed))) ?? {};
   const routes: EmailRoute[] = [];
   (t.routes ?? []).forEach((r, i) => {
     const where = `routes[${i}]`;

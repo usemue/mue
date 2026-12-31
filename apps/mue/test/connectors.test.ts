@@ -3,12 +3,13 @@
 // per-thread session lock, the load guards, and an outbox whose choices do not depend on when it polls (QA-11). And a
 // DM assistant (ADR 0026): each person's direct messages go to their own instance of a `dm` kind.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import postgres from "postgres";
 import type { Actor } from "../src/domain/access.ts";
 import { compile } from "../src/domain/config.ts";
 import { sha256 } from "../src/domain/ids.ts";
 import { Problem } from "../src/domain/problem.ts";
 import { createSession } from "../src/server/auth.ts";
-import { active, createDraft, dropDms, mergeDraft, snapshotFor } from "../src/server/config.ts";
+import { active, createDraft, mergeDraft } from "../src/server/config.ts";
 import * as links from "../src/server/connector-links.ts";
 import { ConnectorCore, inbound, inboundSlot, Later, listConnectors, newDmConversation, Undeliverable, type Adapter, type InboundMessage, type OutboxItem } from "../src/server/connectors.ts";
 import * as content from "../src/server/content.ts";
@@ -137,7 +138,10 @@ beforeAll(async () => {
   expect(await linkAs(bea, "U1")).toBe("linked");
   expect(await linkAs(dan, "U4")).toBe("linked");
 });
-afterAll(() => env.close());
+afterAll(async () => {
+  await core.drain("fake"); // a failed send's wake-up, 30 s later, may be draining: the pool closes once no drain runs
+  await env.close();
+});
 
 describe("ops/connectors.yaml", () => {
   const compiled = (yaml: string) => {
@@ -411,20 +415,28 @@ describe("the thread's session lock", () => {
     expect((await say({ user: "U1", mention: true, channel: "CL", id: "lock.1" })).action).toBe("started");
   });
 
-  test("a message waits for its thread past the pool's statement timeout (5s); connections go back as they came", async () => {
+  test("a message waits for its thread past the pool's statement and lock timeouts; connections go back as they came", async () => {
+    // The server's pool with shorter timeouts than its 5 s and 2 s, so the wait past them is short too.
+    const { host, port, database, connection } = env.sql.options;
+    const max = 6;
+    const pool = postgres({ host: host[0]!, port: port[0]!, database, username: env.sql.options.user, max, connection: { ...connection, statement_timeout: 1_000, lock_timeout: 1_000 } });
+    const was = env.ctx.sql;
     const lease = await env.sql.reserve();
-    await lease`select pg_advisory_lock(hashtext(${key}))`;
-    const answer = inbound(env.ctx, "fake", msg({ user: "U1", channel: "CL", thread: "lock.1", text: "still there?" }), 9_000);
-    await Bun.sleep(6_000);
-    await lease`select pg_advisory_unlock_all()`;
-    lease.release();
-    expect((await answer).action).toBe("posted");
-    const all = await Promise.all(Array.from({ length: 24 }, () => env.sql.reserve()));
     try {
-      for (const c of all) expect((await c`show statement_timeout`)[0]!["statement_timeout"]).toBe("5s");
+      await lease`select pg_advisory_lock(hashtext(${key}))`;
+      env.ctx.sql = pool as unknown as typeof was;
+      const answer = inbound(env.ctx, "fake", msg({ user: "U1", channel: "CL", thread: "lock.1", text: "still there?" }), 9_000);
+      await Bun.sleep(1_500);
+      await lease`select pg_advisory_unlock_all()`;
+      expect((await answer).action).toBe("posted");
+      const all = await Promise.all(Array.from({ length: max }, () => pool.reserve()));
+      for (const c of all) expect((await c`select current_setting('statement_timeout') s, current_setting('lock_timeout') l`)[0]).toEqual({ s: "1s", l: "1s" });
       for (const c of all) expect((await c`select count(*)::int n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()`)[0]!["n"]).toBe(0);
-    } finally {
       for (const c of all) c.release();
+    } finally {
+      env.ctx.sql = was;
+      lease.release();
+      await pool.end();
     }
   }, 20_000);
 
@@ -688,42 +700,11 @@ describe("a DM assistant: each person's direct messages, their own instance (ADR
   });
 });
 
-describe("the way back to a server from before DM assistants (ADR 0026)", () => {
-  test("drop-dms takes dm: out of every stored revision and deletes every DM's link, and nothing else", async () => {
-    const { rev } = await active(env.ctx);
-    const was = (await env.sql`select files from config_revisions where id = ${rev}`)[0]!["files"] as Record<string, string>;
-    const all = await env.sql`select id, files, content_hash from config_revisions`;
-    const dms = await env.sql`select * from connector_threads where dm_user is not null`;
-    const [others] = await env.sql`select count(*)::int n from connector_threads where dm_user is null`;
-    expect(dms.length).toBeGreaterThan(1);
-    expect(others!["n"]).toBeGreaterThan(0);
-    try {
-      const dropped = await dropDms(env.ctx);
-      expect(dropped.revisions).toBeGreaterThan(0);
-      expect(dropped.links).toBe(dms.length);
-      expect((await env.sql`select dm_user from connector_threads`).map((r) => r["dm_user"])).toEqual(Array(others!["n"]).fill(null));
-      expect(await dropDms(env.ctx)).toEqual({ revisions: 0, links: 0 });
-      // The links go also when no revision names dm: any more.
-      await env.sql`insert into connector_threads ${env.sql(dms[0]!)}`;
-      expect(await dropDms(env.ctx)).toEqual({ revisions: 0, links: 1 });
-      const now = (await env.sql`select files from config_revisions where id = ${rev}`)[0]!["files"] as Record<string, string>;
-      expect(now).toEqual({ ...was, "ops/connectors.yaml": was["ops/connectors.yaml"]!.replace("      dm: true\n", "") });
-      env.ctx.snapshots.delete(rev);
-      expect((await snapshotFor(env.ctx, rev)).connectors.get("fake")!.apps.get("pa")).toMatchObject({ kind: "pa", dm: false });
-    } finally {
-      await env.sql`delete from connector_threads where dm_user is not null`;
-      await env.sql`insert into connector_threads ${env.sql(dms)}`;
-      for (const r of all) await env.sql`update config_revisions set files = ${env.sql.json(r["files"])}, content_hash = ${r["content_hash"]} where id = ${r["id"]}`;
-      env.ctx.snapshots.delete(rev);
-    }
-  });
-});
-
 describe("the outbox", () => {
+  /** What was sent since the last call: a held channel's wake-up may have drained some of it already. */
   const drained = async () => {
-    sent.length = 0;
     await core.drain("fake");
-    return sent.map((s) => ({ ...s }));
+    return sent.splice(0);
   };
   const instance = async (channel: string) => {
     // Earlier instances are an hour old: Bea stays under ten an hour.
@@ -1037,5 +1018,6 @@ describe("a connector configured while the server runs", () => {
     feed(batch);
     for (let i = 0; i < 100 && !out.length; i++) await Bun.sleep(20);
     expect(out.map((o) => [o.text, o.channel])).toEqual([["first after configuring", "CLATE"]]);
+    await late.drain("late"); // the drain that sent it still holds a connection: the pool could not close
   });
 });

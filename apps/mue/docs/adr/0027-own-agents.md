@@ -182,11 +182,7 @@ again. An agent never connected counts from when it was made.
 
 ## Consequences
 
-- The migration only adds: a table and three nullable columns. A server from before runs on it, but refuses both keys, and
-  would treat an own agent as any agent. `mue-server admin drop-own-agents` suspends them and takes the keys out
-  ([Own agents](../agents.md#own-agents)).
+- The migration only adds: a table and three nullable columns.
 - A lead channel for such a kind must let `role:member` read and post; else starting an instance is refused, saying so.
 - A department lead's message to someone's assistant is refused too. What it posts for its followers still arrives as the
   feed's digests (ADR 0025).
-- A server from before `policy` and `setup_guidance` refuses both: `mue-server admin drop-own-agent-setup` takes them out. One from
-  before hosted assistants refuses `hosted`, `policy: cloud` and `unlimited`: `mue-server admin drop-hosted-assistants` does.

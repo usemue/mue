@@ -213,7 +213,7 @@ view, the CLI and the web show the write-back as it takes effect (`writeBacks`).
   the hold. A hold also comes from `auth_hold` (the provider could not sign in on that wrapper: `provider_holds.reason`
   is `auth`), held and probed the same way. That one needs a person, so it posts one FYI per hold to the wrapper
   agent's own manager, else the admins, naming the wrapper and provider and asking them to sign in again; renewals
-  while it is open post none, it closes when the hold lifts, and a later hold tells them again. `mue hold-clear <agent>
+  while it is open post none, it closes when the hold lifts (a worker class's hold is shared by its ephemeral wrappers, ADR 0014), and a later hold tells them again. `mue hold-clear <agent>
   [<provider>]` (`holds.clear`, and Clear hold on the People page) lifts either kind at once, for admins and anyone above
   the agent in People: whoever clears it vouches that the account works, so no probe comes first.
 - **Views:** spend going up emits `swarm.spend` at most every 2 seconds per swarm (`SPEND_PUSH_MS`); live sync names

@@ -21,6 +21,7 @@ const CHECKS: Record<string, { label: string; next: string; href?: string }> = {
   ready_over_a_day: { label: "Ready for over a day", next: "Check who can take it on Queue, or with mue why <thread>.", href: "/queue" },
   overdue_asks: { label: "Blocking asks past their deadline", next: "Answer them from Needs me.", href: "/" },
   failed_threads: { label: "Failed threads", next: "Failed lists them.", href: "/#attention-failed" },
+  sign_in_checks_failing: { label: "Sign-in accounts whose check keeps failing", next: "They stay signed in, also if the account ended. See the error below, and Sign-in providers in the docs." },
   export_failures: { label: "Configuration exports that failed", next: "Check Remotes below and the server log." },
 };
 
@@ -111,6 +112,12 @@ export function OpsPage() {
                 );
               }}</For>
             </div>
+            <Show when={d().sign_in?.length}>
+              <h3 class="ops-subhead">Sign-in checks that fail</h3>
+              <div class="list"><For each={d().sign_in}>{(p: any) => (
+                <div class="row"><span class="row-title strong">{p.title}</span><span class="muted small">{p.accounts} account{p.accounts === 1 ? "" : "s"} · last checked {agoText(p.since)} · {p.errors.join(", ")}</span></div>
+              )}</For></div>
+            </Show>
             <h3 class="ops-subhead">Wrappers</h3>
             <Show when={d().hosts.length} fallback={<Empty text="No wrapper has enrolled." />}>
               <div class="list"><For each={d().hosts}>{(h: any) => (

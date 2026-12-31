@@ -66,6 +66,10 @@ export async function headCursor(sql: Sql): Promise<Cursor> {
 const OFFER_KINDS = new Set(["thread.state", "thread.created", "thread.tagged", "thread.untagged", "claim.stale", "claim.ended", "wrapper.pruned", "member.restored", "config.activated", "own_agent.run"]);
 export const mayOffer = (kind: string): boolean => OFFER_KINDS.has(kind) || kind.startsWith("kill.") || kind.startsWith("project.") || kind.startsWith("reroute.") || kind.startsWith("runner.");
 
+/** Kinds that end a member's sessions before their time: what they have open, sockets and previews, is looked at again at once. */
+const CUT_KINDS = new Set(["member.suspended", "identity.unlinked", "identity.refused"]);
+export const cutsSessions = (kind: string): boolean => CUT_KINDS.has(kind);
+
 /** Polls the tail and fans out to subscribers. One per node. */
 export class Tailer {
   private last: Cursor = { xid: "0", id: 0 };

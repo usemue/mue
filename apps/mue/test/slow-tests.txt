@@ -1,0 +1,49 @@
+# Tests outside the slow lane that may take over 2 s, one per line: <file>|<text in the test's name>  # <why>
+# `bun run check` (scripts/test.ts) fails on any other test over 2 s, and on an entry that matches nothing. Make a test
+# faster rather than adding it here, and take its line out when it is.
+
+# Simulations: larger still when the Docs code changed (test/support/docs-changed.ts)
+doc-session|against the fake server: O1–O8  # seeds × steps
+doc-session|on a temporary repo with the real writeDoc  # the same steps on real Git and Postgres
+merge-safety|mergeLines merges cleanly only where git merge-file does  # thousands of merges, each checked with git
+
+# The real CLI or server, started many times in one test
+companion|a companion has the person's rights, no more  # CLI starts
+config-history-access|config.revisions pages back with before=<number>  # makes over 50 revisions
+docs-verbs|the CLI reaches every verb  # CLI starts
+hosted-assistants|mue agent-host asks, takes back with --cancel  # CLI starts
+lead-kinds|the CLI > project-new --kind  # CLI starts
+leads|mue project-new, mue project and mue lead  # CLI starts
+project-edit|mue lead-options and mue project-edit  # CLI starts
+reroute|mue reroute sets, checks, lists, lifts and refuses  # CLI starts
+rolodex|mue contacts, its alias, and the verbs before it  # about 45 CLI starts
+rolodex-agents|from the terminal: a run writes with its evidence  # CLI starts
+rolodex-proposals|from the terminal: propose, inbox, show  # CLI starts
+run-options|--option, --clear-options and --until 12h on both verbs  # CLI starts
+startup|a real server logs it once it listens  # a server start
+startup|a server told nothing answers on 127.0.0.1 alone  # server starts
+telemetry-cleanroom|they typecheck against Web-only libs  # a run of tsc
+
+# Waits for a real limit to pass
+connectors|/mue new says so while the DM is busy  # its 2 s wait for the lock
+connectors|a held channel arms one wake-up  # sleeps 3.5 s to count the drains
+email|EG: a 5xx, or a connection that breaks after the request  # sleeps 2.1 s past the retry delay
+lead-quiet|an idle check waits on no lock of its wrapper's row  # the 2 s lock timeout
+offer-wakes|a lead's retry pause that ends wakes it at the next sweep  # sleeps past three pauses
+preview-gateway|an answer in tiny pieces  # a slow stream
+preview-gateway|uploads the app does not read stay with their viewers  # slow streams
+sso-sign-in|a request and a sign-in wait 3 seconds for an answer  # waits out the 3 seconds a request gives Google, on the real clock
+telemetry-schema|DDL that would wait more than 2 s for its lock is skipped  # the 2 s lock timeout
+telemetry-sdk-flags-backoff|a gate that never answers: flag() resolves within ~3 s  # the 3 s timeout
+
+# Many passes of the work loop, or many requests
+hosted-assistants|counts all of their conversations, warns their assistant  # loop passes
+hosted-assistants|more people than slots >  # loop passes
+lead-kinds|an instance never changes what it took from its kind  # every writer × every field
+runner-work|a vendor that shows it only between turns stops a claim once  # loop passes
+runners|while a paused computer is looked at: it is not woken  # loop passes
+runners|a stop that fails is tried again, also by the next server  # loop passes
+runners|is deleted, and the second ends the wake with the reason  # loop passes
+swarm-schedule|a schedule's fire: its run starts the swarm for the owner  # loop passes and three configuration changes
+telemetry-p3-server|over 600 uploads a minute per project  # 600 uploads
+telemetry-inflate|source-map uploads: good, broken and oversized ones at once  # 80 uploads

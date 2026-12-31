@@ -8,9 +8,10 @@ import { hostedOn, runTranscript, stillHosted, type Channel, type Hosting, type 
 import { newId } from "../domain/ids.ts";
 import { forbidden, notFound, Problem } from "../domain/problem.ts";
 import { leadFingerprint, leadShownFrom, renderLeadContinuation, renderLeadPrompt, type LeadPromptInput } from "../domain/prompt.ts";
+import { claimEnvironment, environmentProblem, environmentView, type StepEnvironment } from "../domain/environments.ts";
 import { configOf, reroutesChoice } from "../domain/reroute.ts";
 import { optionProblem, runKey, runKeysFor } from "../domain/run-key.ts";
-import { effectiveRun, serverRun, type EffectiveRun, type LeadRun } from "../domain/runs.ts";
+import { effectiveRun, serverRun, stepEnvironment, type EffectiveRun, type LeadRun } from "../domain/runs.ts";
 import { runtimeAboveCap } from "../domain/runtime-mode.ts";
 import { active } from "./config.ts";
 import { parseProject, workspace } from "./content.ts";
@@ -19,7 +20,7 @@ import { afterCommit, tx, type Sql, type Tx } from "./db.ts";
 import { emit } from "./events.ts";
 import { filesOf, type FileMeta } from "./files.ts";
 import { foldDigests, type FeedEvent } from "./leadfeed.ts";
-import { heldProviders, hostRefOf, OFFER, offeredOptions, openChannels, type Advert, type ClaimRow, type HostRef, type Offer, type ThreadRow } from "./work.ts";
+import { heldProviders, holderOf, hostRefOf, OFFER, offeredOptions, openChannels, type Advert, type ClaimRow, type HostRef, type Offer, type ThreadRow } from "./work.ts";
 import { budgetsNow } from "./runners/budgets.ts";
 import { spentBy } from "./runners/spend.ts";
 import { amount, awakeOn, blockedText, reachability, runnerRow } from "./runners/state.ts";
@@ -279,7 +280,9 @@ export async function leadThreadRun(t: Tx, snap: Snapshot, th: Pick<ThreadRow, "
     select lead_id, lead_thread_id, lead_template, lead_model, lead_effort, lead_run, ${ownRun(t)} own_run from projects p where lead_thread_id = ${th.id}`;
   const run = p?.lead_id && snap.members.get(p.lead_id)?.kind === "agent" ? leadRun(snap, ch, p) : null;
   const reroute = snap.reroutes?.get(ch.id), moved = run?.layer === "channel" && reroute && reroutesChoice(reroute.fields, run.key) ? reroute : null;
+  const wrapper = stepEnvironment(run) === undefined ? undefined : await wrapperFor(t, p!.lead_id!, run);
   return {
+    environment: environmentView(snap, run, wrapper ? [{ agent: snap.members.get(p!.lead_id!)!.handle, advert: wrapper.adverts }] : []),
     run: run && {
       key: run.key, options: run.options, layer: moved ? ("reroute" as const) : run.layer, workspace: run.workspace, channel_run: effectiveRun(configOf(snap).channels.get(ch.id)!.run!).key, channel_options: configOf(snap).channels.get(ch.id)!.run!.options,
       by: moved ? snap.members.get(moved.by)?.handle ?? moved.by : null, at: moved?.at ?? null, skipped: null,
@@ -329,7 +332,7 @@ export async function leadWrapper(q: Sql | Tx, agentId: string): Promise<LeadWra
 export async function wrapperFor(q: Sql | Tx, agentId: string, run: EffectiveRun | null): Promise<LeadWrapper | undefined> {
   const all = await leadWrappers(q, agentId);
   const cloud = serverRun(run?.key ?? null);
-  const offers = all.filter((h) => run && !!h.runner === cloud && h.adverts.runs && runKeysFor(h.adverts as Advert).includes(run.key) && !optionProblem(h.adverts as Advert, run.key, run.options) && h.adverts.workspaces?.includes(run.workspace));
+  const offers = all.filter((h) => run && !!h.runner === cloud && h.adverts.runs && runKeysFor(h.adverts as Advert).includes(run.key) && !optionProblem(h.adverts as Advert, run.key, run.options) && !environmentProblem(h.adverts, run) && h.adverts.workspaces?.includes(run.workspace));
   return offers.find((h) => wrapperOffline(h) === null) ?? offers[0] ?? all.find((h) => !!h.runner === cloud) ?? all[0];
 }
 
@@ -375,6 +378,8 @@ async function leadHeld(t: Tx, snap: Snapshot, p: LeadRunRow & { lead_thread_id:
   const run = leadRun(snap, adm.ch, p);
   if (!adm.ch.run) return { code: "no_run", text: `#${adm.ch.path} has no run settings (process.run), so its lead can never wake. An administrator adds them to that channel.` };
   if (person && hostingOver(snap, p.own_run)) return { code: "not_hosted", text: `@${handle} may not run in the cloud any more. @${person} can connect a machine${hostedOn(snap) ? ", or ask for it again" : ""}.` };
+  // A lead has no worktree of its own, so its channel's `prepare.sh` could only be skipped.
+  if (run?.prepares) return { code: "environment_prepares", text: `#${adm.ch.path} asks for environment ${run.environment}, whose prepare.sh runs only in a step's own worktree. A lead has none, so @${handle} does not start. An administrator gives that channel another environment, or takes it off.` };
   const h = await wrapperFor(t, p.lead_id, run);
   // Its row is made by the loop's next pass.
   if (person && run && serverRun(run.key) && !h?.runner) return { code: "runner_offline", text: `@${handle} is being set up in the cloud. Your messages wait a moment.` };
@@ -394,6 +399,7 @@ async function leadHeld(t: Tx, snap: Snapshot, p: LeadRunRow & { lead_thread_id:
   const options = optionProblem(advert, run.key, run.options);
   if (options) return { code: "option_not_offered", text: `@${handle}'s ${box} does not offer the options #${adm.ch.path} runs this lead with: ${options}.` };
   if (!advert.workspaces?.includes(run.workspace)) return { code: "workspace_not_offered", text: `@${handle}'s ${box} has no workspace ${run.workspace}, which ${chose} runs this lead in.` };
+  if (environmentProblem(advert, run)) return { code: "environment_not_offered", text: `@${handle}'s ${box} does not have environment ${run.environment}, which #${adm.ch.path} asks for (process.run.environment).` };
   return null;
 }
 
@@ -577,7 +583,7 @@ async function writerOf(ctx: Ctx, path: string, at: string, trusted: ReadonlySet
  * last writer is trusted, and the trusted posts and files; the root body and stored titles never. Returns the full
  * prompt, its step and files, and every author whose text it carries.
  */
-async function wakeInput(ctx: Ctx, t: Tx, snap: Snapshot, agentId: string, adm: Admission, th: LeadCandidate, timer: { at: Date; note: string | null } | null) {
+async function wakeInput(ctx: Ctx, t: Tx, snap: Snapshot, agentId: string, adm: Admission, th: LeadCandidate, timer: { at: Date; note: string | null } | null, environment: StepEnvironment | null) {
   const repo = await workspace(ctx);
   const at = th.head_sha ?? (await repo.head());
   // Given only what the wake may read as it acts (`leadActor`): an admin agent in an unrestricted channel, as a member.
@@ -659,7 +665,7 @@ async function wakeInput(ctx: Ctx, t: Tx, snap: Snapshot, agentId: string, adm: 
     // lead of an agent that leads one there, since all its leads share one session (named only if this agent may read it).
     cannotEditNotes: adm.ch.sensitive ? "sensitive" : also ? (alsoNamed ? { alsoLeads: alsoNamed.slug, channel: alsoNamed.path } : { alsoLeads: null }) : !canEditPath(snap, agent, "workspace", notesPath) ? "path_rules" : !canWriteDoc(snap, agent, notesPath) ? "capped" : false,
     messages: posts.map((m) => m.outside ? outsideMessage(m) : { author: handle(m.author_id!), body: m.body, ...(fresh.has(m.id) ? {} : { files: attached.get(m.id) ?? [] }) }), omitted: left?.n ?? 0, ownAgentOf: person ?? null,
-    feed, timer,
+    feed, timer, environment,
   };
   const shown = posts.slice(leadShownFrom(input));
   const files = shown.filter((m) => fresh.has(m.id)).flatMap((m) => attached.get(m.id) ?? []);
@@ -718,7 +724,7 @@ async function leadDue(ctx: Ctx, t: Tx, { memberId: agentId, hostId }: HostRef, 
   const [h] = await t<{ adverts: Partial<Advert>; draining_at: Date | null; leads: boolean; runner: string | null }[]>`select adverts, draining_at, leads, runner from hosts where id = ${hostId} and pruned_at is null ${lock ? t`for update` : t``}`;
   if (!h || !h.leads || h.draining_at || !h.adverts.runs) return null;
   const advert = h.adverts as Advert;
-  const holds = await heldProviders(t, hostId);
+  const holds = await heldProviders(t, await holderOf(t, hostId));
   const runs = runKeysFor(advert).filter((k) => !holds.some((x) => k.startsWith(`${x.provider}:`)));
   const candidates = await t<LeadCandidate[]>`
     select t.*, p.slug, p.head_sha, p.lead_id, p.lead_template, p.lead_model, p.lead_effort, p.lead_run, ${ownRun(t)} own_run,
@@ -731,7 +737,7 @@ async function leadDue(ctx: Ctx, t: Tx, { memberId: agentId, hostId }: HostRef, 
   for (const th of candidates) {
     const adm = await leadAdmits(t, snap, { member_id: agentId, thread_id: th.id });
     const run = adm ? leadRun(snap, adm.ch, th) : null;
-    if (!adm || !run || !runs.includes(run.key) || optionProblem(advert, run.key, run.options) || !advert.workspaces.includes(run.workspace)) continue;
+    if (!adm || !run || !runs.includes(run.key) || optionProblem(advert, run.key, run.options) || !advert.workspaces.includes(run.workspace) || run.prepares || environmentProblem(advert, run)) continue;
     // A cloud run is a runner's, whatever a wrapper says it offers, and nothing else is.
     if (serverRun(run.key) !== !!h.runner) continue;
     if (h.runner && await runnerRefuses(t, snap, { lead_id: agentId, lead_thread_id: th.id }, adm.ch, run, { runner: h.runner, adverts: h.adverts })) continue;
@@ -747,7 +753,7 @@ async function leadDue(ctx: Ctx, t: Tx, { memberId: agentId, hostId }: HostRef, 
     }
     // A person's own agent (ADR 0027) runs at its machine's or runner's runtime_mode when the channel asks for more, instead of refusing.
     const own = run.layer === "own_agent" && runtimeAboveCap(run.runtime_mode, advert.runtime_mode);
-    return { snap, th, adm, run: own ? { ...run, runtime_mode: advert.runtime_mode! } : run };
+    return { snap, th, adm, advert, run: own ? { ...run, runtime_mode: advert.runtime_mode! } : run };
   }
   return null;
 }
@@ -766,16 +772,18 @@ export async function leadOffer(ctx: Ctx, host: HostRef | string): Promise<Offer
     const due = await leadDue(ctx, t, ref, true);
     if (!due) return null;
     const { snap, th, adm, run } = due;
+    const environment = claimEnvironment(snap, run, due.advert);
     // The wake carries a due timer (`claims.lead_timer_at`); it is spent only when a wake that carried it finishes
     // (endClaim), so one that lapses or fails is offered again with it. Its note enters the prompt only from someone
     // the lead trusts now (I4).
     const timer = th.wake_due ? { at: th.wake_at!, note: th.wake_by && adm.trusted.has(th.wake_by) ? th.wake_note : null } : null;
-    const wake = await wakeInput(ctx, t, snap, agentId, adm, th, timer);
+    const wake = await wakeInput(ctx, t, snap, agentId, adm, th, timer, environment);
     const trust: LeadTrust = { ...adm.now, authors: [...new Set([...wake.authors, ...(timer?.note && th.wake_by ? [th.wake_by] : [])])] };
     const cid = newId("cl");
-    await t`insert into claims (id, thread_id, channel_id, member_id, host_id, kind, staged, status, offered_until, secrets, config_rev, run_key, run_workspace, reroute_id, lead_trust, lead_timer_at)
+    await t`insert into claims (id, thread_id, channel_id, member_id, host_id, kind, staged, status, offered_until, secrets, config_rev, run_key, run_workspace, reroute_id, lead_trust, lead_timer_at, environment, environment_hash, environment_running)
             values (${cid}, ${th.id}, ${adm.ch.id}, ${agentId}, ${hostId}, 'lead', false, 'offered', now() + ${OFFER}::interval, ${[] as string[]},
-                    ${snap.rev}, ${run.key}, ${run.workspace}, ${run.layer === "channel" ? snap.reroutes?.get(adm.ch.id)?.id ?? null : null}, ${t.json(trust as never)}, ${timer ? th.wake_key : null}::text::timestamptz)`;
+                    ${snap.rev}, ${run.key}, ${run.workspace}, ${run.layer === "channel" ? snap.reroutes?.get(adm.ch.id)?.id ?? null : null}, ${t.json(trust as never)}, ${timer ? th.wake_key : null}::text::timestamptz,
+                    ${environment?.name ?? null}, ${environment?.hash ?? null}, ${environment?.running ?? null})`;
     if (wake.inputs.length) await t`insert into lead_inputs (claim_id, message_id) select ${cid}, unnest(${wake.inputs}::text[])`;
     await emit(t, { kind: "claim.offered", thread_id: th.id, channel_id: adm.ch.id, claim_id: cid, actor_id: agentId, payload: { host: hostId, lead: th.slug } });
     const tr = runTranscript(adm.ch, adm.ch);

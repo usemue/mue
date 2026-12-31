@@ -8,7 +8,7 @@
 //     node test/browser/project-page.mjs
 //
 // Optional: MUE_CHROMIUM (default /usr/bin/chromium), MUE_WIDTHS (default 1440,390), MUE_ROWS (e.g. D2,D3) to run
-// some rows only, MUE_SHOTS (a directory for screenshots of failures).
+// some rows only, MUE_SKIP_ROWS to run all but some, MUE_SHOTS (a directory for screenshots of failures).
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 
@@ -24,6 +24,7 @@ const { chromium } = createRequire(import.meta.url)(PLAYWRIGHT);
 const CHROMIUM = process.env.MUE_CHROMIUM ?? "/usr/bin/chromium";
 const WIDTHS = (process.env.MUE_WIDTHS ?? "1440,390").split(",").map(Number);
 const ROWS = process.env.MUE_ROWS ? new Set(process.env.MUE_ROWS.split(",")) : null;
+const SKIP = new Set(process.env.MUE_SKIP_ROWS?.split(","));
 const SHOTS = process.env.MUE_SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
@@ -53,7 +54,7 @@ const check = (name, ok, extra) => {
   console.log(`${ok ? "PASS" : "FAIL"} ${row} ${name}${extra === undefined ? "" : ` ${typeof extra === "string" ? extra : JSON.stringify(extra)}`}`);
   return !!ok;
 };
-const run = (id) => !ROWS || ROWS.has(id);
+const run = (id) => (!ROWS || ROWS.has(id)) && !SKIP.has(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- Fixtures.
@@ -694,7 +695,8 @@ async function D10(s, w) {
   await page.locator("#project-plan-editor").getByRole("button", { name: "Save plan" }).click(); await settle(page, 1500);
   const saved = (await readDoc(`projects/${A}/tasks.yaml`)).text;
   const notice = await page.locator(".ok[role=status]").innerText().catch(() => "");
-  const error = await page.locator("#project-plan-editor .error").innerText().catch(() => "");
+  // Absent when the save worked: no wait for it.
+  const error = await page.locator("#project-plan-editor .error").innerText({ timeout: 100 }).catch(() => "");
   check("Save merges with the concurrent change, keeping unknown fields and comments", saved.includes(title) && saved.includes(`# kept, D10 concurrent ${w}`) && saved.includes("estimate: 3 # days") && saved.includes("# Matrix plan") && /other recent updates/.test(notice), { notice, error, saved });
 }
 
@@ -847,6 +849,9 @@ async function R1(ctx) {
   const unload = async (label, prepare) => {
     const s = await open(ctx);
     await prepare(s.page);
+    // The page adds its beforeunload listener on the edit; on a busy machine a close sent at once can reach Chromium
+    // before it knows of the listener, and the tab closes without asking. One round trip to the page lets it know.
+    await s.page.evaluate(() => {});
     await s.page.close({ runBeforeUnload: true });
     await sleep(800);
     check(`${label}: closing the tab asks first`, s.dialogs.includes("beforeunload"), s.dialogs);
@@ -1430,7 +1435,7 @@ try {
   await seed(browser);
   for (const w of WIDTHS) {
     const { ctx } = await signIn(browser, ME, w);
-    const rows = [["D1", D1], ["D2", D2], ["D3", D3], ["D3s", D3s], ["D4", D4], ["D5", D5], ["D6", D6], ["D7", D7], ["D8", D8], ["D9", D9], ["D10", D10], ["E1", E1], ["S", (s) => S(s)], ["S-delay", (s) => S(s, 2500)], ["T1", T1], ["N1", N1], ["X1", X1], ["P7", P7], ["F1", F1]];
+    const rows = [["D1", D1], ["D2", D2], ["D3", D3], ["D3s", D3s], ["D4", D4], ["D5", D5], ["D6", D6], ["D7", D7], ["D8", D8], ["D9", D9], ["D10", D10], ["E1", E1], ["S", (s) => S(s)], ["S-delay", (s) => S(s, 600)], ["T1", T1], ["N1", N1], ["X1", X1], ["P7", P7], ["F1", F1]];
     for (const [id, fn] of rows) {
       if (!run(id.replace(/-delay$/, "")) && !run(id)) continue;
       row = `${w} ${id}`;

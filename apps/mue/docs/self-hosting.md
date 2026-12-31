@@ -8,6 +8,7 @@ Run Mue on your own machine, let other machines reach it, keep it safe, back it 
 - [Keep it safe](#keep-it-safe)
 - [Backup and restore](#backup-and-restore)
 - [Upgrade](#upgrade)
+- [Sign-in providers](#sign-in-providers)
 - [Settings](#settings)
 
 ## Before you start
@@ -88,6 +89,8 @@ no sandbox. So, for anything beyond trying Mue out alone:
 4. Leave `~/.mue` to the server's user: `chmod 700 ~/.mue`. Do not put the agents' user in `sudo`, `docker` or the
    server user's group.
 
+A container keeps them apart from the server too: [Worker images](agents.md#worker-images).
+
 Text an agent reads can carry instructions: an issue, an email, a web page. Give each agent only the channels, secrets
 and Git access its work needs.
 
@@ -143,9 +146,98 @@ systemctl --user restart mue-server
 ```
 
 The server migrates its database when it starts. Wrappers and installed CLIs then upgrade from the server
-([what that trusts](#trust-the-server-you-upgrade-from)). To go back to an older release, read the notes of the feature
-you leave behind first: some need an `admin drop-…` command before the older server starts, such as
-[run adapters](agents.md#run-adapters). Otherwise restore the backup.
+([what that trusts](#trust-the-server-you-upgrade-from)).
+
+To go back, go one release at a time. A release has the `admin drop-…` commands that the release before it needs, and no
+older ones: with the newer code, stop the server, back up and run them, then start the older release. From this one to
+0.1.1 there are two: `drop-step-environments`, for [environments](agents.md#environments) on T3 Code's runs, and
+`drop-sso`, for [sign-in providers](#sign-in-providers). To go back further at once, restore the backup.
+
+## Sign-in providers
+
+People can sign in with their Google account, a company's Google Workspace included. Login links and passkeys keep working beside it.
+Only people you invited get in, unless you [open it to a company](#let-a-company-in). [ADR 0030](adr/0030-sign-in-providers.md) says
+why it works as it does and what is still to come.
+
+**Set it up.** An owner or administrator does this, in their own session. Mue refuses it from an agent, but an agent that
+administers Mue can get round that by making itself a person or signing in as one, so it is trusted with this too.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), make an OAuth client of type **Web application**. Its
+   authorized redirect URI is `<MUE_PUBLIC_URL>/auth/google/callback`, for example `https://mue.example.com/auth/google/callback`.
+   Google takes `https://` addresses with a public domain name, or `http://localhost`.
+2. Under **Audience**, choose **Internal** when everyone is in your Google Workspace. Else choose **External** and publish the app (**In
+   production**): while it is in testing, Google ends each account's access after 7 days, and Mue then signs the person out. Mue asks for the name and address only.
+3. In Mue, add a secret named `google-oauth` with **Only Mue itself**, and give it the client secret.
+4. Add the provider to `ops/installation.yaml`:
+
+   ```yaml
+   auth:
+     providers:
+       google:                        # permanent: linked accounts are kept under this name
+         type: google
+         client_id: "….apps.googleusercontent.com"
+         client_secret: google-oauth
+   ```
+
+5. Let people in, in either way:
+   - Add the address to the person's file: `emails: [ada@acme.example]`. It works for `@gmail.com` and Google Workspace addresses.
+   - Or invite them (**People**, or `mue invite`), or send a new login link (`mue ticket login <handle>`). Each has a second link that signs in with Google.
+     It takes any Google account, as the first one of that person.
+
+### Let a company in
+
+People of a Google Workspace can join without an invite. List its domain under the provider, in one of two modes:
+
+```yaml
+      tenants:
+        acme.example: { admission: domain_auto, teams: [people] }            # they are in at once
+        contractors.example: { admission: domain_approve, teams: [guests] }  # they ask, and an administrator decides
+```
+
+- Everyone joins as a member, in `teams`. Google's own word for the Workspace counts, not what an address ends in. A domain where anyone
+  can have an address, such as `gmail.com`, is refused.
+- **Before you turn on `domain_auto`, put an address in `emails:` for everyone you have, suspended people too.** Mue does not
+  recognize a member by name: one with no address and no linked account joins as a second member, with a handle such as `ada-2`.
+- With `domain_approve`, administrators find the requests in **Needs me** and on **People**. They choose the teams and approve or deny. The person
+  then signs in again: Mue does not tell them. In the CLI: `mue signups`, `mue signup-approve <id> [--team <name>]…`,
+  `mue signup-deny <id>`.
+- A denied person stays out, in either mode, until you reopen the request (**People**, or `mue signup-reopen <id>`) or invite them.
+  Under `domain_auto`, reopening lets them join at their next sign-in.
+- A request goes away once its address is on somebody's file: the person signs in as that member. If the member is suspended, restore them first.
+  If another account used the address before, signing in is refused: unlink that account if the member still has it, and send them a login link.
+- Whoever you suspended, removed or unlinked does not join again by themselves. Once they are restored, or invited anew, send them a login link.
+
+### What to know
+
+- The first sign-in links the Google account to the member. From then on that account signs in, not the address. Taking the
+  address out of `emails:` does not unlink it: use **People** → **Sign-in**, or `mue identities --member <handle>` and `mue identity-unlink <id>`.
+- An address links one account, for good, also when the account came by a login link or joined before the address was on the file.
+  When Google gave somebody a new account with the same address, send them a new login link.
+- Mue asks Google every 15 minutes whether the account still exists (`refresh_check_interval`). It needs no access to your Google Workspace. When you suspend or delete
+  somebody there, their sessions from that account end within about 15 minutes, terminals and open previews too. A new password can do the same: they sign in again.
+- So a session lasts until it is not used for 30 days, and so does a terminal signed in from it. `reauth_after: 7d` has people sign in again after that long.
+  Set or shortened later, it also reaches whoever is signed in already, within about a minute, and counts from their sign-in.
+  When Google gave Mue nothing to check with, a session ends 24 hours after its sign-in.
+- After you replace the provider's `client_id`, Mue cannot check the accounts that signed in with the old one any more. Their sessions
+  end 24 hours after Google last answered for the account, and people sign in again, once with Google's consent page. A new secret for the same client ends nothing.
+- While Google does not answer, or the client secret is wrong, nobody is signed out. After about 15 minutes of that, **Operations** → **Health** and `mue doctor` say
+  so, with the error. Mend it soon: until then, somebody who left stays signed in. `invalid_client` is a wrong client secret, and `no_answer` a check that was cut short.
+- **When somebody leaves, suspend them in Mue too.** Closing their Google account does not stop a passkey, a session begun with one, or their own agents.
+- When every sign-in fails, the server's log says why in one line with `"sign_in":"google"`: `invalid_client` is a wrong client secret.
+
+**Rolling back to a server from before sign-in providers.** Until one of those keys is first merged, just start it: the migration
+only adds. After, it refuses them, in the active revision and in every revision a thread is pinned to. So, with the newer code:
+
+```sh
+systemctl --user stop mue-server
+bun src/server/main.ts admin backup
+bun src/server/main.ts admin drop-sso   # takes the keys out of every stored revision, and unlinks every account
+# check out the older code, then
+systemctl --user start mue-server
+```
+
+It also voids `mue login` codes that were not used yet and deletes open requests to join. Close open drafts that name one of the keys. Whoever has no passkey, such as people who joined without an invite, needs a login link:
+`bun src/server/main.ts admin login-url <handle>`.
 
 ## Settings
 

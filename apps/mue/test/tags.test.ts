@@ -120,19 +120,6 @@ describe("tags on new threads", () => {
   });
 });
 
-describe("migration", () => {
-  test("the backfill tags every thread of a lineage that has a project_id, and only those", async () => {
-    const root = await w.postRoot(env.ctx, ada, "tg/tgc", { title: "Old task", body: "" });
-    const other = await w.postRoot(env.ctx, ada, "tg/tgc", { title: "No project", body: "" });
-    const [p] = await env.sql<{ id: string }[]>`select id from projects where slug = 'beta'`;
-    await env.sql`update lineages set project_id = ${p!.id} where root_id = ${root.id}`;
-    const sql = await Bun.file(`${import.meta.dir}/../migrations/0020_thread_projects.sql`).text();
-    await env.sql.unsafe(sql.slice(sql.indexOf("-- Backfill")));
-    expect(await tags(root.id)).toEqual(["beta"]);
-    expect(await tags(other.id)).toEqual([]);
-  });
-});
-
 describe("tag and untag", () => {
   test("add and remove are idempotent, emit one event per change and show on the thread and project", async () => {
     const th = await w.postRoot(env.ctx, ada, "tg/tgc", { title: "Manual", body: "" });

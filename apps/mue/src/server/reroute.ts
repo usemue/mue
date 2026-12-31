@@ -4,11 +4,12 @@
 // workspace, which offers match on) is written again at each set and lift; a claim keeps what it started with.
 import { admissionOf, can, holds, isChannelAdmin, mayReroute, opensToLead, overrideReaches, ownAgentPerson, ownAgentSkips, ownerAgents, planReadable, refuse, visible, workScopeReaches, type Actor } from "../domain/access.ts";
 import type { Channel, Snapshot } from "../domain/config.ts";
+import { environmentProblem, inEnvironment } from "../domain/environments.ts";
 import { newId } from "../domain/ids.ts";
 import { conflict, forbidden, invalid, notFound, type Problem } from "../domain/problem.ts";
 import { configOf, onModel, optionsAlone, overlay, PROMPT_BUDGET, rerouteChanges, rerouteChannel, RerouteFields, reroutedRun, reroutesRun, spentOn, withReroute, type Reroute, type RerouteChange, type StoredFields } from "../domain/reroute.ts";
 import { modelOf, optionsByModel, optionsText, runKeysFor, type RunOptions, withOptions } from "../domain/run-key.ts";
-import { readRun } from "../domain/runs.ts";
+import { readRun, type Run } from "../domain/runs.ts";
 import { RUNTIME_MODES, runtimeAboveCap } from "../domain/runtime-mode.ts";
 import { decode } from "../schema/config.ts";
 import { active, ownerRunWarnings, pinnedFor, snapshotFor } from "./config.ts";
@@ -187,6 +188,7 @@ function readFields(base: Snapshot, ch: Channel, input: unknown): StoredFields {
     if (problems.length) throw invalid("bad_run", problems.join("; "));
     if (f.runtime_mode !== undefined && !(RUNTIME_MODES as readonly string[]).includes(f.runtime_mode)) throw invalid("bad_run", `runtime_mode is one of ${RUNTIME_MODES.join(", ")}`);
   }
+  if (f.worktree === false && ch.run?.prepares) throw invalid("bad_run", `${ch.path} keeps its worktree: the prepare.sh of environment ${ch.run.environment} runs only there`);
   if (f.max_concurrent !== undefined && (!Number.isSafeInteger(f.max_concurrent) || f.max_concurrent < 1)) throw invalid("bad_field", "max_concurrent is a whole number of at least 1: to stop a channel, pause it");
   if (f.prompt !== undefined && f.prompt_add !== undefined) throw invalid("bad_field", "replace the prompt or add a note to it, not both");
   for (const k of ["prompt", "prompt_add"] as const) if (f[k] !== undefined && !f[k].trim()) throw invalid("bad_field", `${k} is empty`);
@@ -235,11 +237,11 @@ const wrappersOf = (t: Tx | Sql, agents: string[]) => t<Wrapper[]>`
 
 const advertsOf = (ws: Wrapper[]): Advert[] => ws.filter((w) => !w.disabled_at && w.adverts?.runs).map((w) => w.adverts as Advert);
 
-interface AskedRun { key: string; workspace: string; runtime_mode?: string | undefined; options: RunOptions }
+interface AskedRun { key: string; workspace: string; runtime_mode?: string | undefined; options: RunOptions; /** What its step's environment is read from. */ on: Run | null }
 
-/** The adverts a run could start on: in its workspace, within their runtime_mode ceiling. */
+/** The adverts a run could start on: in its workspace, within their runtime_mode ceiling, with its step's environment. */
 const startsOn = (ws: Wrapper[], run: AskedRun): Advert[] =>
-  advertsOf(ws).filter((a) => (run.workspace === "_none" || a.workspaces?.includes(run.workspace)) && !runtimeAboveCap(run.runtime_mode, a.runtime_mode));
+  advertsOf(ws).filter((a) => !environmentProblem(a, run.on) && (run.workspace === "_none" || a.workspaces?.includes(run.workspace)) && !runtimeAboveCap(run.runtime_mode, a.runtime_mode));
 
 /** What one agent's wrappers offer for `run` where it runs (`startsOn`), and whether one offers that run with its options. */
 function offerOf(ws: Wrapper[], run: AskedRun): Omit<AgentOffer, "handle"> {
@@ -249,7 +251,7 @@ function offerOf(ws: Wrapper[], run: AskedRun): Omit<AgentOffer, "handle"> {
   return { offers: runs.includes(run.key) && !refuses, offline: states.includes(null) ? null : states[0] ?? "none", runs, ...(refuses ? { refuses } : {}) };
 }
 
-const runOf = (ch: Channel): AskedRun => ({ key: ch.runKey ?? "", workspace: ch.runWorkspace, runtime_mode: ch.run?.runtime_mode, options: ch.run?.options ?? {} });
+const runOf = (ch: Channel): AskedRun => ({ key: ch.runKey ?? "", workspace: ch.runWorkspace, runtime_mode: ch.run?.runtime_mode, options: ch.run?.options ?? {}, on: ch.run });
 const byHandle = (a: { handle: string }, b: { handle: string }): number => a.handle.localeCompare(b.handle);
 
 /** The rows of these agents that take a channel's work: a cloud runner's only where it takes the step (ADR 0028). */
@@ -294,7 +296,7 @@ async function leadOffers(t: Tx, actor: Actor, next: Snapshot, now: Channel): Pr
     if (!run || (run.layer !== "channel" && run.workspace === was.runWorkspace && optionsText(run.options) === optionsText(leadRun(base, was, p)?.options ?? {}))) continue;
     out.push({
       handle: next.members.get(p.lead_id)!.handle, project: planReadable(base, actor, p.slug) ? p.slug : null,
-      ...offerOf(rows.filter((r) => r.member_id === p.lead_id && r.leads), { key: run.key, workspace: run.workspace, options: run.options }), why: (await leadRunProblem(t, next, p))?.text ?? null,
+      ...offerOf(rows.filter((r) => r.member_id === p.lead_id && r.leads), { key: run.key, workspace: run.workspace, options: run.options, on: run }), why: (await leadRunProblem(t, next, p))?.text ?? null,
     });
   }
   return out.sort(byHandle);
@@ -305,7 +307,7 @@ const offerText = (a: AgentOffer): string => `@${a.handle}${a.offline ? ` (${a.o
 /**
  * What a channel can be rerouted to, for its page and `mue reroute <channel>`: the reroute on it, and the agents this
  * actor may pick, with what each offers as the channel runs now (`runs`) and what each of its wrappers advertises, for
- * another workspace or runtime_mode; `options` are what its models take beside the effort (`optionsByModel`). `leads`: the leads that follow this channel's run, the same way. Whoever may not reroute it sees the reroute alone.
+ * another workspace or runtime_mode, where it has the channel's environment; `options` are what its models take beside the effort (`optionsByModel`). `leads`: the leads that follow this channel's run, the same way. Whoever may not reroute it sees the reroute alone.
  */
 export async function rerouteOptions(ctx: Ctx, actor: Actor, ref: string) {
   const snap = await active(ctx);
@@ -318,7 +320,7 @@ export async function rerouteOptions(ctx: Ctx, actor: Actor, ref: string) {
   const rows = await workRows(ctx.sql, base, was, ids), leading = await wrappersOf(ctx.sql, led.map((p) => p.lead_id));
   const offered = (ws: Wrapper[], run: AskedRun) => ({
     offline: !ws.some((w) => !wrapperOffline(w)), runs: offerOf(ws, run).runs.filter((k) => k !== "script"), options: optionsByModel(startsOn(ws, run)),
-    wrappers: advertsOf(ws).map((a) => ({ runs: runKeysFor(a).filter((k) => k !== "script"), options: optionsByModel([a]), workspaces: a.workspaces ?? [], runtime_mode: a.runtime_mode ?? null })),
+    wrappers: advertsOf(ws).filter((a) => !environmentProblem(a, run.on)).map((a) => ({ runs: runKeysFor(a).filter((k) => k !== "script"), options: optionsByModel([a]), workspaces: a.workspaces ?? [], runtime_mode: a.runtime_mode ?? null })),
   });
   return {
     channel: { id: ch.id, path: ch.path }, active: now ? rerouteView(snap, now) : null, may: as, script: !!was.process.script,
@@ -359,7 +361,7 @@ const lock = (t: Tx) => t`select revision_id from config_active for update`;
 /** Note that the active reroutes changed (`activeReroutes`). Caller holds `lock`. */
 const changed = (t: Tx) => t`update config_active set reroutes = case when exists (select 1 from channel_reroutes where lifted_at is null) then ${newId("rr")} end`;
 
-type LiftedWhy = "lifted" | "replaced" | "expired" | "configuration" | "rollback";
+type LiftedWhy = "lifted" | "replaced" | "expired" | "configuration";
 
 async function markLifted(t: Tx, r: Reroute, by: string | null, why: LiftedWhy): Promise<void> {
   await t`update channel_reroutes set lifted_at = now(), lifted_by = ${by}, lifted_why = ${why} where id = ${r.id}`;
@@ -399,7 +401,7 @@ export async function setReroute(ctx: Ctx, actor: Actor, ref: string, input: { f
     if ((reroutesRun(fields) || fields.agents) && !takers.some((a) => a.offers)) {
       const who = agents.length || !leads.length ? "agent chosen for" : "lead in", near = takers.filter((a) => a.refuses);
       if (near.length) throw conflict("option_not_offered", `no ${who} ${ch.path} runs ${now.runKey} with ${optionsText(now.run?.options ?? {})}: ${near.map((a) => `@${a.handle}: ${a.refuses}`).join("; ")}`);
-      throw conflict("run_not_offered", `no ${who} ${ch.path} offers ${now.runKey === "script" ? "scripts" : `${now.runKey} in workspace ${now.runWorkspace}`}; offered there: ${takers.map(offerText).join("; ") || "nothing, since no agent works it and no lead there follows its run"}`, { offered: takers.map(({ handle, offers, offline, runs }) => ({ handle, offers, offline, runs })) });
+      throw conflict("run_not_offered", `no ${who} ${ch.path} offers ${now.runKey === "script" ? "scripts" : `${now.runKey} in workspace ${now.runWorkspace}${inEnvironment(now.run)}`}; offered there: ${takers.map(offerText).join("; ") || "nothing, since no agent works it and no lead there follows its run"}`, { offered: takers.map(({ handle, offers, offline, runs }) => ({ handle, offers, offline, runs })) });
     }
     const old = snap.reroutes?.get(ch.id);
     if (!input.check) {
@@ -408,7 +410,7 @@ export async function setReroute(ctx: Ctx, actor: Actor, ref: string, input: { f
               values (${r.id}, ${ch.id}, ${t.json(fields as never)}, ${reason}, ${r.by}, ${r.lead}, ${r.at}, ${until})`;
       await changed(t);
       await emit(t, { kind: "reroute.set", channel_id: ch.id, actor_id: actor.memberId, payload: { id: r.id, fields: Object.keys(fields).filter((k) => k !== "options_on"), ...(old ? { replaced: old.id } : {}) } });
-      await restamp(ctx, t, next, ch.id, { from: snap });
+      await restamp(ctx, t, next, ch.id, snap);
       await syncSlots(t, now);
     }
     const [n] = await t<{ waiting: number; running: number }[]>`
@@ -467,7 +469,7 @@ async function liftOne(ctx: Ctx, t: Tx, snap: Snapshot, r: Reroute, by: string |
   await markLifted(t, r, by, why);
   await changed(t);
   const next = withReroute(snap, r.channel, null);
-  await restamp(ctx, t, next, r.channel, { from: snap });
+  await restamp(ctx, t, next, r.channel, snap);
   const ch = next.channels.get(r.channel);
   if (ch) await syncSlots(t, ch);
 }
@@ -507,44 +509,24 @@ export async function settleReroutes(ctx: Ctx, t: Tx, next: Snapshot, actorId: s
   }
   if (touched.length) await changed(t);
   const live = overlay(next, stand), from = overlay(next, new Map(all.map((r) => [r.channel, r])));
-  for (const id of touched) await restamp(ctx, t, live, id, { from });
+  for (const id of touched) await restamp(ctx, t, live, id, from);
   return live;
 }
 
 /**
- * Every reroute goes, for a rollback (`dropReroutes`): the older server starts the channel's run whatever `run_key` says,
- * so no thread it could start, a claimed or finished one put back to work included, may keep a reroute's. What a finished
- * thread ran on stays on its claims. Returns how many were active. Caller holds `lock`.
+ * Write a channel's run, as `snap` has it now, on its threads that have not started: the key and workspace offers match on.
+ * A thread's own or its lineage's override stays. A pin to the last wrapper goes with the run it was for (its options too:
+ * `from` says what they were), or with its agent's work here: it would only hold the thread back.
  */
-export async function liftAll(ctx: Ctx, t: Tx): Promise<number> {
-  const all = (await t<RerouteRow[]>`select * from channel_reroutes where lifted_at is null`).map(ofRow);
-  for (const r of all) await markLifted(t, r, null, "rollback");
-  await changed(t);
-  const base = configOf(await active(ctx, t));
-  // Also those lifted before: a finished thread keeps the key it ran on.
-  for (const { channel_id } of await t<{ channel_id: string }[]>`select distinct channel_id from channel_reroutes`) {
-    await restamp(ctx, t, base, channel_id, { all: true });
-    const ch = base.channels.get(channel_id);
-    if (ch) await syncSlots(t, ch);
-  }
-  return all.length;
-}
-
-/**
- * Write a channel's run, as `snap` has it now, on its threads that have not started (`all`: on every one): the key and
- * workspace offers match on. A thread's own or its lineage's override stays. A pin to the last wrapper goes with the run
- * it was for (its options too, where `from` says what they were), or with its agent's work here: it would only hold the
- * thread back.
- */
-async function restamp(ctx: Ctx, t: Tx, snap: Snapshot, channelId: string, { all = false, from }: { all?: boolean; from?: Snapshot } = {}): Promise<void> {
+async function restamp(ctx: Ctx, t: Tx, snap: Snapshot, channelId: string, from: Snapshot): Promise<void> {
   const rows = await t<(ThreadRow & { host_member: string | null })[]>`
     select th.*, h.member_id host_member from threads th left join hosts h on h.id = th.resume_host_id
-    where th.channel_id = ${channelId} and th.run_key is not null and th.lead_of is null
-      and (${all}::boolean or th.state in ('blocked', 'ready', 'waiting')) order by th.id for no key update of th`;
+    where th.channel_id = ${channelId} and th.run_key is not null and th.lead_of is null and th.state in ('blocked', 'ready', 'waiting')
+    order by th.id for no key update of th`;
   for (const th of rows) {
     await stampRun(ctx, t, snap, th);
     if (!th.host_member) continue;
-    if ((!th.run_for && movedOff(snap, th.host_member, th)) || (from && await optionsOn(ctx, t, from, th) !== await optionsOn(ctx, t, snap, th))) await clearAffinity(t, th.id);
+    if ((!th.run_for && movedOff(snap, th.host_member, th)) || await optionsOn(ctx, t, from, th) !== await optionsOn(ctx, t, snap, th)) await clearAffinity(t, th.id);
   }
 }
 
@@ -581,7 +563,7 @@ async function stuck(ctx: Ctx, t: Tx, snap: Snapshot, ch: Channel): Promise<Rero
     if (!th.run_override && !th.run_for) {
       const theirs = ownerAgents(snap, ch, th.owner_id, false), rows: Wrapper[] = [];
       for (const w of wrappers) if (theirs.includes(w.member_id) && (!w.runner || (!th.swarm && await takesStep(t, snap, w.runner, w.member_id, ch, pch)))) rows.push(w);
-      const { offers, refuses } = offerOf(rows, { key: eff.key, workspace: eff.workspace, runtime_mode: run.runtime_mode, options: eff.options });
+      const { offers, refuses } = offerOf(rows, { key: eff.key, workspace: eff.workspace, runtime_mode: run.runtime_mode, options: eff.options, on: run });
       if (offers) continue;
       out.push({ thread: th.id, why: `runs_on: owner, and ${th.owner_id ? `none of @${snap.members.get(th.owner_id)?.handle ?? th.owner_id}'s agents` : "with no owner, no pooled agent"} here offers ${eff.key}${refuses ? `${withOptions(eff.options)}: ${refuses}` : ""}` });
       continue;

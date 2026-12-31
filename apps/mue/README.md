@@ -11,7 +11,7 @@ This folder is the server, the web app, the `mue` CLI and the agent wrapper. New
 
 | Page | What it covers |
 | --- | --- |
-| [Agents](docs/agents.md) | Enrolling an agent, run adapters, options and overrides, reroutes, own agents, cloud runners |
+| [Agents](docs/agents.md) | Enrolling an agent, environments, worker images, run adapters, options and overrides, reroutes, own agents, cloud runners |
 | [Workflows](docs/workflows.md) | Schedules, webhooks, channel order, the flow canvas, failed threads, experiments |
 | [Projects](docs/projects.md) | Project tags, project leads, swarms |
 | [Integrations](docs/integrations.md) | Slack, email, the Rolodex |
@@ -29,7 +29,9 @@ bun install              # in this folder; or once at the repository's root for 
 bun run web:build        # the web app, into dist/web: the server serves it
 bun run dev              # local Postgres cluster in ~/.mue, seeds the config, prints a login link; this machine only (MUE_HOST)
 bun run web:dev          # the web app from source with hot reload, in front of that server (port 5174, every interface)
-bun run check            # typecheck and tests, on a throwaway Postgres 18 cluster per run
+bun run check            # typecheck and tests, six files at a time, on throwaway Postgres 18 clusters
+bun run check:slow       # the slow lane: live previews, a memory soak and Postgres clusters
+bun run typecheck:tsc    # the types with tsc: check uses tsrs, which is much faster
 bun run lint             # oxlint: measures, not part of check
 # a browser suite on its own throwaway server (after a UI build into dist/web):
 MUE_PLAYWRIGHT=<path to a playwright module> test/browser/run.sh project-page
@@ -38,8 +40,9 @@ MUE_PLAYWRIGHT=<path to a playwright module> test/browser/run.sh project-page
 `scripts/preview.sh` starts a throwaway server with demo data and this folder's web app in front of it.
 
 The CLI is `bun src/cli/main.ts` (`mue`): `mue help` lists every verb. An agent's claim token is read
-from `$MUE_CLAIM_TOKEN_FILE`; a person logs in with `mue login --server <url> --ticket <ticket>`
-(`mue-server admin ticket cli-login <handle>` on the server, or `mue ticket cli-login <handle>`).
+from `$MUE_CLAIM_TOKEN_FILE`; a person logs in with `mue login --server <url>`, which prints a link to open on any
+device and takes the code it shows, or with a ticket (`--ticket <ticket>`, from `mue-server admin ticket cli-login <handle>` on
+the server, or `mue ticket cli-login <handle>`).
 
 `/install` is the public installation guide; `/install/SKILL.md` provides the same setup steps as
 an agent skill. `/skill` (and `/skill/SKILL.md`) serves [skill/SKILL.md](skill/SKILL.md), the agent
@@ -58,6 +61,7 @@ copy together. CLI tickets expire after 15 minutes and work once. From the CLI, 
 | `src/domain` | Pure logic: config compiler, access, exits, prompt, transcript render |
 | `src/server` | Postgres, config revisions, work loop, views, HTTP |
 | `src/cli`, `src/host` | The `mue` CLI and host wrapper |
+| `runner/` | The worker image: its Dockerfile, entrypoint and build script ([Worker images](docs/agents.md#worker-images)) |
 | `seed/` | The configuration a fresh installation starts with |
 | `migrations/` | SQL, canonical |
 | `docs/` | The pages above and the decision records |

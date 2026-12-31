@@ -122,8 +122,8 @@ served and who reaches it is a security decision, not a convenience.
   `__Host-mue_preview` (HttpOnly, Secure, `SameSite=Lax`, 12 hours, stored hashed) and drops the ticket from the URL, with
   `Referrer-Policy: no-referrer`. Without a valid cookie a request goes to the open link, and nothing reaches the worker.
   Access and liveness are checked again at least every 60 seconds, for open WebSockets too: in fact on every request, every
-  30 seconds, and at once when the preview is unshared, revoked or ended. A viewer's session belongs to the Mue session that
-  opened it, and ends when that is signed out, runs out or its member is suspended.
+  30 seconds, and at once when the preview is unshared, revoked or ended, or a member is suspended. A viewer's session belongs
+  to the Mue session that opened it, and ends when that is signed out, runs out or its member is suspended.
 - **Previews are same-site with each other**, so the gateway keeps them apart. A WebSocket or a request with an unsafe method
   whose `Origin` is not the preview's own is refused; an allowed one has `Origin` rewritten to match `Host`. A subresource
   request from another preview (`Sec-Fetch-Site: same-site`) or another site is refused, so a preview cannot be framed

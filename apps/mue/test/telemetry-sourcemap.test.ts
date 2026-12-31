@@ -848,22 +848,23 @@ describe("PR #326 fix round 4: frames that each map to another position (no memo
   const event = (frames: ReturnType<typeof at>[]) => ev({ exception: { values: [{ type: "E", value: "x", stacktrace: { frames } }] } });
   /** 100 events × 30 frames, each frame on its own generated line. */
   const EVENTS_APART = Array.from({ length: EVENTS }, (_, e) => event(Array.from({ length: PER_EVENT }, (_, i) => at(e * PER_EVENT + i + 1))));
-  /** Best of 3, each on a fresh map (its memos empty); the source's own indexes are built before the clock starts. */
+  /** CPU time, best of 3, each on a fresh map (its memos empty); the source's own indexes are built before the clock starts. */
   const best = (text: string) => {
     let ms = Infinity;
     let pm!: ParsedMap;
     for (let run = 0; run < 3; run++) {
       pm = parseMap(text, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "fl_test");
       symbolicate(EVENTS_APART[0]!, () => pm, 0);
-      const t = performance.now();
-      for (const e of EVENTS_APART) expect(symbolicate(e, () => pm, 0).status).toBe("ok");
-      ms = Math.min(ms, performance.now() - t);
+      ms = Math.min(ms, cpuMs(() => {
+        for (const e of EVENTS_APART) expect(symbolicate(e, () => pm, 0).status).toBe("ok");
+      }));
     }
     return { ms, pm };
   };
 
   // On `cf64ab59` each frame walked back over up to 50,000 braces: 1.9 s nested and 420 ms flat, 58× and 13× the plain
-  // functions' 33 ms; bounded, 53 and 92 ms.
+  // functions' 33 ms; bounded, 53 and 92 ms. In CPU time a flat walk is at most 3.5× bounded, on a loaded host too, and
+  // at least 13× unbounded; a nested one 1× and 50×.
   test("a walk to the enclosing function is bounded, nested or flat: 3000 positions cost at most 7× as many in plain functions", () => {
     const n = EVENTS * PER_EVENT;
     /** The last 3000 repeats of `unit`, a position in each. */

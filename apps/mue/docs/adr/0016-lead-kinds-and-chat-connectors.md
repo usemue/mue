@@ -96,7 +96,8 @@ thread spoke last. The plan of 2026-12-08 replaced it with three steps:
 
   Any answer spends the code, so a code forwarded to someone else never links the sender's account to them. An account
   linked to one member is not taken by another. Either side unlinks: the member or an admin from Mue (`mue unlink`,
-  Settings, Ops), or the outside user from the chat (`unlinkOutside`).
+  Settings, Ops), or the outside user from the chat (`unlinkOutside`). Suspending or removing the member unlinks them
+  and voids a link they had begun; once restored, they link again.
 - **Inbound is serialized per outside thread on a reserved session.** Each message takes the advisory lock
   `connector:<name>:<app>:<workspace>:<channel>:<thread>` on a reserved connection, outside any transaction, so the
   pool's statement and idle-in-transaction timeouts never end it part-way. It waits with its own `lock_timeout` and

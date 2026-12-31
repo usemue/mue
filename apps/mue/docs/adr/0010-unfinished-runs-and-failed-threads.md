@@ -25,7 +25,9 @@ Repeated unfinished runs can leave work stopped without telling its owner. Count
     wrapper's host shutdown, a kill, a release) breaks the count;
   - a lapsed offer never ran, so it is skipped, as is an offer pruned with its wrapper;
   - a run whose wrapper's provider could not sign in (`auth_failed`, from an `auth_hold` report) is
-    skipped too: neither counted nor a break, since it says nothing about the thread.
+    skipped too: neither counted nor a break, since it says nothing about the thread;
+  - a run whose `prepare.sh` was cut short because its wrapper stopped or restarted (`prepare_interrupted`) is
+    skipped as well. Three of those in a row hold the thread the same way (ADR 0029).
   The limit stays 3 and stays in the server, as before. It is a guard against a relaunch loop, not
   a workflow rule, so it is not channel configuration.
 - **The other failures are kept as they are**, because each is either a channel's policy or not a

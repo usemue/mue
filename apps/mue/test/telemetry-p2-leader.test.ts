@@ -262,7 +262,7 @@ describe("the canary guard proposes (Fable P2-10)", () => {
     expect(guards[0]!.reason).toContain("`mue flags set checkout --project guard --off`");
     await emitTransitions(env.ctx);
     const [th] = await threadsFor(boom!.id);
-    const [msg] = await env.sql<{ body: string }[]>`select body from messages where thread_id = ${th!.id} order by id desc limit 1`;
+    const [msg] = await env.sql<{ body: string }[]>`select body from messages where thread_id = ${th!.id} order by created_at desc limit 1`;
     expect(msg!.body).toContain("**Rollback proposed**");
     expect(msg!.body).toContain("mue flags set checkout --project guard --off");
     // the gate's next config still serves 50 %

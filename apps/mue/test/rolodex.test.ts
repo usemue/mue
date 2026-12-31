@@ -1,25 +1,21 @@
 // Rolodex (ADR 0024): finding people outside Mue. The shared rules (slugs, names, search, reasons, order), the book's
-// history, who may know about whom (D4, P6), what agents may do (P2), the configuration, the migration and `mue contacts`.
+// history, who may know about whom (D4, P6), what agents may do (P2), the configuration and `mue contacts`.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { parse } from "yaml";
 import type { Actor } from "../src/domain/access.ts";
-import { contentHash } from "../src/domain/config.ts";
 import {
   DEFAULT_GROUPS, filterTag, find, groupsWith, ignoredBy, initials, lineOf, lineText, markParts, matchingTags, noteLine, NOTE_MAX, offers, parseTag, reasonText, slug, tagLabel, togetherAtOnce, toldReasons, typedValue, vocabulary, wordsOf, writtenTag, type Contact, type ContactNote, type ContactTag,
 } from "../src/domain/rolodex.ts";
 import { facetGroups } from "../src/domain/doc-tags.ts";
 import { Problem } from "../src/domain/problem.ts";
-import { droppedContacts } from "../src/domain/run-adapters.ts";
 import { createSession } from "../src/server/auth.ts";
-import { active, createDraft as configDraft, dropContacts, mergeDraft, snapshotFor } from "../src/server/config.ts";
+import { active, createDraft as configDraft, mergeDraft } from "../src/server/config.ts";
 import * as contacts from "../src/server/contacts.ts";
 import { writeDoc } from "../src/server/content.ts";
-import { migrate } from "../src/server/db.ts";
 import * as email from "../src/server/email.ts";
 import { buildApp } from "../src/server/http.ts";
-import { postRoot, type ThreadRow } from "../src/server/work.ts";
+import type { ThreadRow } from "../src/server/work.ts";
 import { newId } from "../src/domain/ids.ts";
 import { testEnv, type TestEnv } from "../src/testkit.ts";
 import { startSesMock, type SesMock } from "./ses-mock.ts";
@@ -442,6 +438,18 @@ describe("the book", () => {
     expect((await env.sql`select count(*)::int n from email_contact_notes where id = ${written}`)[0]!["n"]).toBe(0);
   });
 
+  test("a note from the book before Rolodex, by nobody, makes nobody known; who knows the person anyway reads it", async () => {
+    const thread = await mail("vera@out.example", "rolovault");
+    await env.sql`insert into email_contacts (id, address, source, thread_id) values ('ec_old', 'vera@out.example', 'thread', ${thread}) on conflict (address) do update set id = excluded.id`;
+    await env.sql`insert into email_contact_notes (id, contact_id, body) values ('cn_old', 'ec_old', 'The begonia plan')`;
+    expect(await list(bea, { q: "begonia" })).toEqual([]);
+    expect(await list(cal, { q: "begonia" })).toEqual(["vera@out.example"]);
+    for (const f of [contacts.getContact, contacts.contactTimeline]) expect(await fails(f(env.ctx, bea, "ec_old"))).toBe("404 not_found");
+    for (const f of [contacts.noteSource, contacts.removeNote, contacts.restoreNote]) expect(await fails(f(env.ctx, bea, "cn_old"))).toBe("404 not_found");
+    expect(await contacts.noteSource(env.ctx, cal, "cn_old")).toMatchObject({ by: null, body: "The begonia plan" });
+    await env.sql`delete from email_contacts where id = 'ec_old'`;
+  });
+
   test("a note whose thread link got lost on the way is refused, over HTTP too, and nothing is saved", async () => {
     const vault = await mail("lost@out.example", "rolovault");
     await mail("lost@out.example");
@@ -711,197 +719,4 @@ describe("the book", () => {
       rmSync(home, { recursive: true, force: true });
     }
   }, 60_000);
-});
-
-describe("migrations 0059 and 0061", () => {
-  test("organisation and role become tags that keep their wording, a short note the summary; nothing is lost", async () => {
-    const m = await testEnv();
-    try {
-      await m.sql`drop table email_contact_proposals, email_contact_notes, email_contact_tags`;
-      await m.sql`alter table email_contacts add column organisation text not null default '', add column role text not null default ''`;
-      await m.sql`alter table email_contacts drop column summary, drop column summary_by, drop column summary_at, drop column ignored, drop column ignored_by, drop column ignored_at`;
-      await m.sql`delete from schema_migrations where name in ('0059_rolodex.sql', '0061_rolodex_notes.sql', '0064_rolodex_proposals.sql', '0065_rolodex_agent_changes.sql')`;
-      const values = ["Acme Corp", "Café  Zürich", "Smith & Sons, Ltd.", "Head of Platform, EMEA", "self_host/v2", "A–B", "東京ガーデン", "Ångström", "O'Brien’s “Best”", "x-", "R&D (EU) #1", "Łódź Ogród", "ДОМ сад",
-        "Acorn\u00a0Corp", "Acorn\u3000Corp\u2003Ltd", "Smith＆Sons！（EU）", "東京「ガーデン」・株式会社", "A－B〜C", "Ａｃｍｅ：Ｃｏｒｐ", "zero\u200bwidth", "a\u0085b",
-        // A capital Σ that ends a word is ς, one inside it or alone σ.
-        "ΟΔΟΣ", "ΟΔΟΣ ΑΘΗΝΑΣ", "ΣΑΣ-ΣΑΣ", "ΣΑΣ.ΣΑΣ", "ΌΣ (ΟΕ)", "ΑΣ’", "Σ", "Σ Σ", "ΑΣΣ", "Οδός", "ΑΣ\u00adΒ"];
-      // Every assigned character that is no letter, mark or digit, 50 to a value, each between letters.
-      const odd = Array.from({ length: 0x10ffff }, (_, i) => i + 1).filter((i) => i < 0xd800 || i > 0xdfff).map((i) => String.fromCodePoint(i)).filter((ch) => /[^\p{L}\p{M}\p{N}\p{Cn}\p{Co}]/u.test(ch));
-      for (let i = 0; i < odd.length; i += 50) values.push(`x${odd.slice(i, i + 50).join("a")}x`);
-      // The same beside every other character: Unicode's rule decides, not the database's locale.
-      const beside = Array.from({ length: 0xfffd }, (_, i) => i + 1).filter((i) => i < 0xd800 || i > 0xf8ff).map((i) => String.fromCodePoint(i)).filter((ch) => /[^\p{Cn}\p{Lu}]/u.test(ch) && ch.toLowerCase() === ch)
-        // 0059 spells out Unicode 15.1's rule (Bun 1.3.3). A Bun with a newer Unicode (1.4) lower-cases Σ beside these its own way.
-        .filter((ch) => process.versions["unicode"] === "15.1" || !/[\u0295\u0897\u1acf-\u1add\u1ae0-\u1aeb\u1c8a\ua7cd\ua7cf\ua7db\ua7f1]/.test(ch));
-      for (let i = 0; i < beside.length; i += 50) values.push(beside.slice(i, i + 50).map((ch) => `ΑΣ${ch}Α Α${ch}Σ`).join(" "));
-      const old = async (id: string, f: { organisation?: string; role?: string; note?: string }) =>
-        m.sql`insert into email_contacts (id, address, source, organisation, role, note) values (${id}, ${`${id}@x.example`}, 'hand', ${f.organisation ?? ""}, ${f.role ?? ""}, ${f.note ?? ""})`;
-      for (const [i, v] of values.entries()) await old(`v${i}`, { organisation: v, role: v });
-      await old("odd", { organisation: "--", role: "?", note: "Call first" });
-      await old("short", { note: "  Prefers mornings " });
-      await old("long", { note: "y".repeat(281) });
-      await old("lines", { note: "one\ntwo" });
-      await old("bare", {});
-      await migrate(m.sql);
-      const tags = await m.sql<{ contact_id: string; tag: string; spelling: string; added_by: string | null; source: string }[]>`select contact_id, tag, spelling, added_by, source from email_contact_tags order by tag`;
-      for (const [i, v] of values.entries()) {
-        expect(tags.filter((t) => t.contact_id === `v${i}`)).toEqual(["company", "role"].map((g) => ({ contact_id: `v${i}`, tag: `${g}:${slug(v)}`, spelling: v, added_by: null, source: "manual" })));
-      }
-      expect(tags.length).toBe(values.length * 2);
-      const row = async (id: string) => (await m.sql`select summary, note from email_contacts where id = ${id}`)[0]!;
-      expect(await row("odd")).toEqual({ summary: "", note: "Organisation: --\nRole: ?\nCall first" });
-      expect(await row("short")).toEqual({ summary: "Prefers mornings", note: "" });
-      expect(await row("long")).toEqual({ summary: "", note: "y".repeat(281) });
-      expect(await row("lines")).toEqual({ summary: "", note: "one\ntwo" });
-      expect(await row("bare")).toEqual({ summary: "", note: "" });
-      const ada = m.actor("ada");
-      // What did not fit a summary is a team note, as it was written, by nobody; `note` keeps it for the release before.
-      const notes = async (id: string) => (await contacts.getContact(m.ctx, ada, id)).contact.notes;
-      expect(await notes("long")).toMatchObject([{ body: "y".repeat(281), by: null, mine: false, source: "manual", edited_at: null, thread: null }]);
-      expect((await notes("lines"))[0]!.body).toBe("one\ntwo");
-      expect((await notes("odd"))[0]!.body).toBe("Organisation: --\nRole: ?\nCall first");
-      expect((await m.sql`select count(*)::int n from email_contact_notes`)[0]!["n"]).toBe(3);
-      expect((await contacts.getContact(m.ctx, ada, "long")).contact).toMatchObject({ person: true, summary: null });
-      expect((await contacts.noteSource(m.ctx, ada, (await notes("long"))[0]!.id)).by).toBeNull();
-      expect(await fails(contacts.editNote(m.ctx, ada, (await notes("long"))[0]!.id, { body: "x" }))).toBe("403 forbidden"); // nobody's to reword
-      expect((await contacts.getContact(m.ctx, ada, "v0")).contact.tags.map((t) => [t.label, t.by])).toEqual([["Acme Corp", null], ["Acme corp", null]]);
-      // The server from before Rolodex, once the two columns are put back (docs/integrations.md, "Rolodex"): its add, its list's search and its edit.
-      await m.sql`alter table email_contacts add column organisation text not null default '', add column role text not null default ''`;
-      await m.sql`insert into email_contacts (id, address, name, organisation, role, note, source, added_by)
-                  values ('ec_back', 'back@x.example', 'Back', 'Put Back Ltd', 'Lead', '', 'hand', ${ada.memberId}) on conflict (address) do nothing returning 1`;
-      const listed = (q: string) => m.sql`select c.*, s.reason suppressed from email_contacts c left join email_suppressions s on s.address = c.address
-        where (${q} = '' or c.name ilike ${`%${q}%`} or c.address ilike ${`%${q}%`} or c.organisation ilike ${`%${q}%`} or c.role ilike ${`%${q}%`})
-        order by (s.address is not null), lower(coalesce(nullif(c.name, ''), c.address)) limit 500`;
-      expect((await listed("put back"))[0]).toMatchObject({ id: "ec_back", organisation: "Put Back Ltd", role: "Lead" });
-      expect(await m.sql`update email_contacts set organisation = coalesce(${"Other"}, organisation), role = coalesce(${null}, role), note = coalesce(${null}, note), updated_at = now() where id = 'ec_back' returning organisation, role`)
-        .toEqual([{ organisation: "Other", role: "Lead" }] as never);
-      // This release does not read them.
-      expect((await contacts.getContact(m.ctx, ada, "ec_back")).contact.tags).toEqual([]);
-    } finally {
-      await m.close();
-    }
-  });
-
-  test("0061: an organisation or role written after 0059 is kept in a note, unless a tag or the note already says it", async () => {
-    const m = await testEnv();
-    try {
-      await m.sql`drop table email_contact_proposals, email_contact_notes`;
-      await m.sql`alter table email_contact_tags drop column proposed_by, drop column change_id`;
-      await m.sql`alter table email_contacts add column organisation text not null default '', add column role text not null default ''`;
-      await m.sql`delete from schema_migrations where name in ('0061_rolodex_notes.sql', '0064_rolodex_proposals.sql', '0065_rolodex_agent_changes.sql')`;
-      const old = (id: string, organisation: string, role: string, note: string) => m.sql`insert into email_contacts (id, address, source, organisation, role, note) values (${id}, ${`${id}@x.example`}, 'hand', ${organisation}, ${role}, ${note})`;
-      await old("tagged", "Acme Corp", "Lead", "");
-      await m.sql`insert into email_contact_tags (id, contact_id, tag, spelling, undone_at) values ('xt_1', 'tagged', 'company:acme-corp', 'Acme Corp', null), ('xt_2', 'tagged', 'role:lead', 'Lead', now())`; // taken off since: a tag said it
-      await old("later", " Later Ltd ", "Boss", "Two\nlines");
-      await old("said", "--", "", "Organisation: --\nCall first");
-      await old("blank", " ", "", "  \n ");
-      await migrate(m.sql);
-      expect([...await m.sql`select contact_id, body from email_contact_notes order by contact_id`]).toEqual([
-        { contact_id: "later", body: "Organisation: Later Ltd\nRole: Boss\nTwo\nlines" }, { contact_id: "said", body: "Organisation: --\nCall first" },
-      ] as never);
-      expect((await m.sql`select note from email_contacts where id = 'later'`)[0]).toEqual({ note: "Two\nlines" });
-    } finally {
-      await m.close();
-    }
-  });
-
-  test("0061: an old note makes nobody known: who could not see the person before still cannot, whoever could reads it", async () => {
-    const m = await testEnv(), mock = startSesMock();
-    try {
-      const d = await configDraft(m.ctx, m.snap.byHandle.get("ada")!, {
-        "ops/email.yaml": mock.emailYaml(),
-        "people/members/bea.yaml": "id: mb_rxbea\nname: Bea\nkind: human\nrole: member\n",
-        "people/members/cal.yaml": "id: mb_rxcal\nname: Cal\nkind: human\nrole: member\n",
-        "channels/vault/channel.yaml": "schema: 1\nid: ch_rxvault\ntitle: Vault\naccess:\n  grants:\n    read: [member:cal]\n    post: [member:cal]\n    reply: [member:cal]\n",
-        "channels/front/channel.yaml": "schema: 1\nid: ch_rxfront\ntitle: Front\naccess:\n  grants:\n    read: [member:bea, member:cal]\n    post: [member:bea, member:cal]\n    reply: [member:bea, member:cal]\n",
-        "ops/email/mue.example.yaml": "routes:\n  - address: rolodesk\n    channel: front\n  - address: rolovault\n    channel: vault\n",
-      }, "rolodex").catch((e: Problem) => { throw new Error(JSON.stringify(e.extra)); });
-      await mergeDraft(m.ctx, m.actor("ada"), d.id, d.version, d.diff_hash);
-      const snap = await active(m.ctx), who = (h: string): Actor => ({ memberId: snap.byHandle.get(h)!, sessionKind: "cli" });
-      const bea = who("bea"), cal = who("cal");
-      const vault = (await postRoot(m.ctx, cal, "vault", { title: "Closed", body: "x" })).id, front = (await postRoot(m.ctx, cal, "front", { title: "Open", body: "x" })).id;
-      await m.sql`drop table email_contact_proposals, email_contact_notes`;
-      await m.sql`alter table email_contact_tags drop column proposed_by, drop column change_id`;
-      await m.sql`alter table email_contacts add column organisation text not null default '', add column role text not null default ''`;
-      await m.sql`delete from schema_migrations where name in ('0061_rolodex_notes.sql', '0064_rolodex_proposals.sql', '0065_rolodex_agent_changes.sql')`;
-      const old = (id: string, source: string, thread: string | null, note: string, organisation = "") => m.sql`insert into email_contacts (id, address, source, thread_id, organisation, note) values (${id}, ${`${id}@x.example`}, ${source}, ${thread}, ${organisation}, ${note})`;
-      await old("closed", "thread", vault, "secret\nplan");
-      await old("org", "thread", vault, "", "Secret Org");
-      await old("unlinked", "thread", null, "secret\nlost"); // the thread it was seen in is gone
-      await old("mailed", "thread", null, "secret\nmail"); // the same, with mail in the closed channel
-      await old("open", "thread", front, "open\nnote");
-      await old("hand", "hand", null, "hand\nnote");
-      const [msg] = await m.sql`select id from messages where thread_id = ${vault} limit 1`;
-      await m.sql`insert into email_messages (address, message_id_header, direction, channel_id, thread_id, message_id, from_addr, subject) values ('rolovault', 'm-1', 'in', 'ch_rxvault', ${vault}, ${msg!["id"]}, 'mailed@x.example', 's')`;
-      await migrate(m.sql);
-      const known = async (a: Actor) => (await contacts.listContacts(m.ctx, a)).contacts.map((c) => [c.id, c.notes.length]).sort();
-      expect(await known(bea)).toEqual([["hand", 1], ["open", 1]]);
-      expect(await known(cal)).toEqual([["closed", 1], ["hand", 1], ["mailed", 1], ["open", 1], ["org", 1]]);
-      expect(JSON.stringify([await contacts.listContacts(m.ctx, bea, { q: "secret" }), await contacts.suggestTags(m.ctx, bea)])).not.toMatch(/secret/i);
-      const noteId = async (id: string) => (await m.sql`select id from email_contact_notes where contact_id = ${id}`)[0]!["id"] as string;
-      for (const id of ["closed", "org", "unlinked", "mailed"]) {
-        for (const f of [contacts.getContact, contacts.contactTimeline]) expect(await fails(f(m.ctx, bea, id))).toBe("404 not_found");
-        for (const f of [contacts.noteSource, contacts.removeNote, contacts.restoreNote]) expect(await fails(f(m.ctx, bea, await noteId(id)))).toBe("404 not_found");
-      }
-      expect((await contacts.noteSource(m.ctx, cal, await noteId("closed"))).body).toBe("secret\nplan");
-      expect((await contacts.noteSource(m.ctx, bea, await noteId("open"))).body).toBe("open\nnote");
-    } finally {
-      mock.stop();
-      await m.close();
-    }
-  });
-});
-
-describe("putting an older server back", () => {
-  const TAGS = "taxonomy/tags.yaml";
-
-  test("contacts: comes out of taxonomy/tags.yaml with the rest of it kept, or the file is named", () => {
-    const out = (text: string) => droppedContacts({ [TAGS]: text, "docs/x.md": "contacts: kept" });
-    const docs = "docs:\n  tags:\n    - { group: maturity } # how far\n";
-    for (const block of ["contacts:\n  tags:\n    - { group: concern, labels: { sso: SSO } }\n  ignore: ['a@*']\n", "contacts: { ignore: ['a@*'] }\n", "contacts: {}\n", "\"contacts\":\n  ignore: &i ['a@*']\n"]) {
-      for (const text of [docs + block, block + docs]) {
-        const next = out(text);
-        expect(Object.keys(next)).toEqual([TAGS]);
-        expect(parse(next[TAGS]!)).toEqual({ docs: { tags: [{ group: "maturity" }] } });
-        expect(next[TAGS]).toContain("# how far");
-        expect(droppedContacts(next)).toEqual({});
-      }
-      expect(parse(out(block)[TAGS]!)).toEqual({});
-    }
-    // It refers to a part that stays: only the reference goes.
-    expect(parse(out("docs:\n  tags: &t [{ group: a }]\ncontacts:\n  tags: *t\n")[TAGS]!)).toEqual({ docs: { tags: [{ group: "a" }] } });
-    for (const none of [docs, "", "# contacts: none\n", "paths: {}\n"]) expect(out(none)).toEqual({});
-    expect(droppedContacts({ "channels/a/channel.yaml": "title: contacts\n" })).toEqual({});
-    expect(() => out("contacts:\n  tags: &t [{ group: a }]\ndocs:\n  tags: *t\n")).toThrow(`${TAGS}: `);
-  });
-
-  test("drop-contacts takes it out of every stored revision, one a thread is pinned to too; a file it cannot change stops it", async () => {
-    const env = await testEnv();
-    try {
-      const ada = env.actor("ada");
-      const apply = async (text: string, more: Record<string, string> = {}) => { const d = await configDraft(env.ctx, ada, { ...more, [TAGS]: text }, "rolodex"); await mergeDraft(env.ctx, ada, d.id, d.version, d.diff_hash); };
-      const revisions = () => env.sql<{ id: string; files: Record<string, string>; content_hash: string }[]>`select id, files, content_hash from config_revisions order by number`;
-      await apply("contacts:\n  ignore: ['no-reply@*']\n", { "channels/yard/channel.yaml": "schema: 1\nid: ch_rxyard\ntitle: Yard\naccess:\n  grants:\n    read: [member:ada]\n    post: [member:ada]\n" });
-      const pinned = await postRoot(env.ctx, ada, "yard", { title: "while it was merged", body: "" });
-      await apply("docs:\n  tags: [{ group: maturity }]\ncontacts:\n  ignore: ['bot@*']\n");
-      await apply("contacts:\n  tags: &t [{ group: a }]\ndocs:\n  tags: *t\n");
-
-      const stored = await revisions();
-      await expect(dropContacts(env.ctx)).rejects.toThrow(`${TAGS}: `);
-      expect(await revisions()).toEqual(stored);
-      const last = (await active(env.ctx)).rev, fixed = { ...stored.find((r) => r.id === last)!.files, [TAGS]: "contacts: {}\n" };
-      await env.sql`update config_revisions set files = ${env.sql.json(fixed)} where id = ${last}`;
-
-      expect(await dropContacts(env.ctx)).toEqual({ revisions: 3 });
-      env.ctx.snapshots.clear();
-      for (const r of await revisions()) {
-        expect(parse(r.files[TAGS] ?? "") ?? {}).not.toHaveProperty("contacts");
-        expect(r.content_hash).toBe(contentHash(r.files));
-      }
-      expect((await env.sql`select config_rev from threads where id = ${pinned.id}`)[0]).toEqual({ config_rev: pinned.config_rev });
-      expect((await snapshotFor(env.ctx, pinned.config_rev)).contacts.ignore).toEqual([]);
-      expect(await dropContacts(env.ctx)).toEqual({ revisions: 0 });
-    } finally {
-      await env.close();
-    }
-  });
 });

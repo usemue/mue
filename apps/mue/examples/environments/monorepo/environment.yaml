@@ -1,0 +1,2 @@
+description: What Mue's own repository needs to run its checks and try a change in a browser
+provides: [bun, node, postgres-18, sqlite, chromium]

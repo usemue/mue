@@ -9,7 +9,7 @@ import type { Snapshot } from "../domain/config.ts";
 import { randomToken } from "../domain/ids.ts";
 import { forbidden, invalid, notFound, Problem } from "../domain/problem.ts";
 import { createSession } from "./auth.ts";
-import { active } from "./config.ts";
+import { active, stillEnabled } from "./config.ts";
 import type { Ctx } from "./context.ts";
 import { tx } from "./db.ts";
 import { emit } from "./events.ts";
@@ -88,6 +88,7 @@ export async function registerVerify(ctx: Ctx, actor: Actor, rp: Rp, input: { fl
   if (!v.verified) throw invalid("passkey_invalid", "The passkey could not be verified");
   const cred = v.registrationInfo.credential;
   await tx(ctx.sql, async (t) => {
+    await stillEnabled(t, actor.memberId);
     await t`insert into passkeys (id, member_id, public_key, counter, transports, name, rp_id)
             values (${cred.id}, ${actor.memberId}, ${Buffer.from(cred.publicKey)}, ${cred.counter}, ${(cred.transports ?? []) as string[]}, ${(input.name ?? "").slice(0, 60) || "Passkey"}, ${rp.id})`;
     await emit(t, { kind: "credential.added", actor_id: actor.memberId, payload: { kind: "passkey" } });
@@ -115,19 +116,23 @@ export async function loginVerify(ctx: Ctx, rp: Rp, input: { flow: string; respo
   });
   if (!v.verified) throw new Problem(401, "unauthenticated", "The passkey could not be verified");
   const snap = await active(ctx);
-  const [m] = await ctx.sql<{ disabled_at: Date | null }[]>`select disabled_at from members where id = ${p.member_id}`;
-  if (!m || m.disabled_at || snap.members.get(p.member_id)?.kind !== "human") throw forbidden("this member cannot sign in");
-  await ctx.sql`update passkeys set counter = ${v.authenticationInfo.newCounter}, last_used_at = now() where id = ${p.id}`;
-  const token = await createSession(ctx, p.member_id, "browser", device);
-  await tx(ctx.sql, (t) => emit(t, { kind: "session.created", actor_id: p.member_id, payload: { kind: "browser", via: "passkey" } }));
+  if (snap.members.get(p.member_id)?.kind !== "human") throw forbidden("this member cannot sign in");
+  const token = await tx(ctx.sql, async (t) => {
+    await stillEnabled(t, p.member_id);
+    // Judged again: it may have been revoked while this was verified.
+    const live = await t`update passkeys set counter = ${v.authenticationInfo.newCounter}, last_used_at = now() where id = ${p.id} and revoked_at is null returning 1`;
+    if (!live.length) throw new Problem(401, "unauthenticated", "Unknown passkey for this site");
+    await emit(t, { kind: "session.created", actor_id: p.member_id, payload: { kind: "browser", via: "passkey" } });
+    return createSession(ctx, p.member_id, "browser", device, t);
+  });
   return { token, member_id: p.member_id };
 }
 
 /**
- * Whether `actor` manages another member's passkeys: an admin from their own session (never a claim, lead session or
+ * Whether `actor` manages another member's passkeys and sign-in accounts (ADR 0030): an admin from their own session (never a claim, lead session or
  * connector), and an owner's only an owner, as tickets for owners.
  */
-function managesPasskeysOf(snap: Snapshot, actor: Actor, memberId: string): boolean {
+export function managesCredentialsOf(snap: Snapshot, actor: Actor, memberId: string): boolean {
   return adminInOwnSession(snap, actor) && (!isOwner(snap, memberId) || ownerActor(snap, actor));
 }
 
@@ -138,7 +143,7 @@ export async function listPasskeys(ctx: Ctx, actor: Actor, handle?: string) {
     const snap = await active(ctx);
     const id = snap.byHandle.get(handle.replace(/^@/, ""));
     if (!id) throw notFound("member");
-    if (id !== actor.memberId && !managesPasskeysOf(snap, actor, id)) {
+    if (id !== actor.memberId && !managesCredentialsOf(snap, actor, id)) {
       throw refuse(snap, actor, isOwner(snap, id) && adminInOwnSession(snap, actor) ? "only owners manage an owner's passkeys" : "admins manage other members' passkeys, from their own session");
     }
     memberId = id;
@@ -150,7 +155,7 @@ export async function listPasskeys(ctx: Ctx, actor: Actor, handle?: string) {
 export async function revokePasskey(ctx: Ctx, actor: Actor, id: string) {
   const snap = await active(ctx);
   const [p] = await ctx.sql<{ member_id: string }[]>`select member_id from passkeys where id = ${id} and revoked_at is null`;
-  if (!p || (p.member_id !== actor.memberId && !managesPasskeysOf(snap, actor, p.member_id))) throw notFound("passkey");
+  if (!p || (p.member_id !== actor.memberId && !managesCredentialsOf(snap, actor, p.member_id))) throw notFound("passkey");
   await tx(ctx.sql, async (t) => {
     const r = await t`update passkeys set revoked_at = now() where id = ${id} and revoked_at is null returning 1`;
     if (!r.length) throw notFound("passkey");

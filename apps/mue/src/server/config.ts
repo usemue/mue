@@ -1,12 +1,13 @@
 // Configuration revisions, drafts and apply. Postgres holds immutable bundles;
 // compile runs outside the activation transaction; apply is one short transaction.
-import { parse as parseYaml } from "yaml";
-import { canonical, compile, ConfigError, contentHash, dirname, joinPath, resolveChannelRef, validConfigPath, type Channel, type Files, type Snapshot } from "../domain/config.ts";
+import { canonical, compile, ConfigError, contentHash, dirname, joinPath, resolveChannelRef, shortened, validConfigPath, type Channel, type Files, type Snapshot } from "../domain/config.ts";
+import { parse as parseYaml } from "../domain/config-yaml.ts";
 import { moveChannel } from "../domain/channel-move.ts";
 import { configOf } from "../domain/reroute.ts";
-import { changedRuns, dropAdapter, droppedContactAgents, droppedContacts, droppedDms, droppedOptions, droppedOverrides, droppedReroutes, nameAdapter } from "../domain/run-adapters.ts";
-import { adminActor, admissionOf, can, holds, isAdmin, isChannelAdmin, matches, ownerActor, personalManager, refuse, visible, workChannels, type Actor } from "../domain/access.ts";
+import { changedRuns, droppedSso, droppedStepEnvironments, nameAdapter } from "../domain/run-adapters.ts";
+import { adminActor, admissionOf, can, holds, isAdmin, isChannelAdmin, matches, ownerActor, ownSession, personalManager, refuse, visible, workChannels, type Actor } from "../domain/access.ts";
 import { mayPost } from "./experiments.ts";
+import { sharedEmails } from "../domain/sso.ts";
 import { newId, sha256 } from "../domain/ids.ts";
 import { conflict, forbidden, invalid, notFound, Problem } from "../domain/problem.ts";
 import type { Ctx } from "./context.ts";
@@ -14,9 +15,9 @@ import { ownClusterProblem } from "./dbtarget.ts";
 import { tx, type Sql, type Tx } from "./db.ts";
 import { emit } from "./events.ts";
 import { cappedLeads, claimMayAct, leadsCappedBy } from "./leadlane.ts";
-import { dropOverrides, endOverrides } from "./override.ts";
-import { activeReroutes, liftAll, settleReroutes, syncSlots, under } from "./reroute.ts";
-import { endMemberWork, handProject, projectFallbackOwner } from "./work.ts";
+import { endOverrides } from "./override.ts";
+import { activeReroutes, settleReroutes, syncSlots, under } from "./reroute.ts";
+import { cutOff, handProject, projectFallbackOwner } from "./work.ts";
 
 /** A revision as configured, reroutes aside: `pinnedFor` is what work runs on. */
 export async function snapshotFor(ctx: Ctx, rev: string, q: Sql | Tx = ctx.sql): Promise<Snapshot> {
@@ -71,6 +72,17 @@ export async function stillActs(ctx: Ctx, t: Tx, actor: Actor): Promise<void> {
   if (claimId) await active(ctx, t, true, claimId);
 }
 
+/**
+ * First in a transaction that makes what outlives its request (a session, a ticket, a passkey, a claim by hand): `ids` are
+ * all enabled, and stay so until it ends. It locks their member rows, in ID order and before any other row, and so does the
+ * cut-off of a member (`cutOff`): that one either waits and ends what was made here, or came first and this is refused.
+ */
+export async function stillEnabled(t: Tx, ...ids: string[]): Promise<void> {
+  const want = [...new Set(ids)];
+  const live = await t`select 1 from members where id = any(${want}) and disabled_at is null order by id for share`;
+  if (live.length !== want.length) throw forbidden("member disabled");
+}
+
 export const leadGone = () => new Problem(409, "claim_superseded", "This lead wake is no longer admitted; stop working on it", { try: "stop" });
 
 export async function revisionNumber(q: Sql | Tx, rev: string): Promise<number> {
@@ -88,7 +100,8 @@ export interface Reader {
 /**
  * Validate a complete bundle as new configuration (`fresh`: shapes only old revisions may hold are refused, unless kept
  * as `prior` has them), throwing a 422 with every problem. With a `reader`, a problem in a file that names channels (a
- * channel's own files, the routing table) that the reader neither writes nor may read is counted, not named.
+ * channel's own files, the routing table) that the reader neither writes nor may read is counted, not named. An address on
+ * two members' files is refused here only to an administrator (`sharedEmails`), and to everyone by `activate`.
  */
 export function validateBundle(files: Files, o: { prior?: Snapshot; reader?: Reader } = {}): Snapshot {
   try {
@@ -100,19 +113,22 @@ export function validateBundle(files: Files, o: { prior?: Snapshot; reader?: Rea
       return message ? [{ path: db.file, message }] : [];
     });
     if (own.length) throw new ConfigError(own);
+    const shared = o.reader && adminActor(o.reader.snap, o.reader.actor) ? sharedEmails(snap.members.values()) : [];
+    if (shared.length) throw new ConfigError(shared);
     return snap;
   } catch (e) {
-    if (e instanceof ConfigError) throw invalid("config_invalid", "Configuration not valid", { invalid: o.reader ? shownProblems(o.reader, e.invalid) : e.invalid });
+    if (e instanceof ConfigError) throw invalid("config_invalid", "Configuration not valid", { invalid: shortened(o.reader ? shownProblems(o.reader, e.invalid) : e.invalid) });
     throw e;
   }
 }
 
 function shownProblems(r: Reader, list: { path: string; message: string }[]): { path: string; message: string }[] {
-  const hidden = list.filter((i) => !(i.path in r.changes) && (i.path.startsWith("channels/") || i.path.startsWith("ops/email/")) && !readableConfig(r.snap, r.actor, i.path));
-  if (!hidden.length) return list;
+  const unread = new Set([...new Set(list.map((i) => i.path))].filter((p) => !(p in r.changes) && (p.startsWith("channels/") || p.startsWith("ops/email/")) && !readableConfig(r.snap, r.actor, p)));
+  if (!unread.size) return list;
+  const hidden = list.filter((i) => unread.has(i.path));
   // Still says what to do: a binding left from before routing is the move's to fix.
   const moved = hidden.some((i) => i.message.startsWith("ops.email moved to"));
-  return [...list.filter((i) => !hidden.includes(i)), {
+  return [...list.filter((i) => !unread.has(i.path)), {
     path: "",
     message: `${hidden.length} problem${hidden.length === 1 ? "" : "s"} in configuration you cannot read${moved ? " (channels still bind email addresses with ops.email: an installation admin moves them with mue email move-routes)" : ""}: ask an installation admin`,
   }];
@@ -132,6 +148,8 @@ export function routeWarnings(snap: Snapshot, actor: Actor, next: Snapshot): str
  */
 export function readableConfig(snap: Awaited<ReturnType<typeof active>>, actor: Actor, path: string, at: Awaited<ReturnType<typeof active>> = snap, created?: (id: string) => Channel | undefined): boolean {
   if (adminActor(snap, actor)) return true;
+  // What a run's machine is made from (ADR 0029): every member and claim, as for policies.
+  if (path.startsWith("environments/")) return true;
   if (path.startsWith("people/") || path.startsWith("hosts/") || path.startsWith("skills/") || path.startsWith("policies/")) return path.startsWith("people/teams") || path.startsWith("skills/") || path.startsWith("policies/");
   const m = /^channels\/(.+)\/[^/]+$/.exec(path);
   // The email routing table names channels, restricted ones included (ADR 0021): members see its routes through
@@ -165,11 +183,30 @@ export async function checkScheduleOwners(q: Sql | Tx, cur: Snapshot, next: Snap
   if (bad.length) throw invalid("config_invalid", "Configuration not valid", { invalid: bad });
 }
 
+/**
+ * Refuse (422, as `validateBundle`) a sign-in provider that is another issuer than the one accounts were linked at under
+ * its name (ADR 0030): a subject is unique at one issuer only, so another's would sign strangers in as these people. A
+ * type fixes its issuer. Judged by the rows, revoked ones included, not the last revision: a provider taken out and put
+ * back is the same one. Caller holds config_active exclusively; whoever links an account holds it shared.
+ */
+async function checkIssuers(t: Tx, next: Snapshot): Promise<void> {
+  const invalidProviders: { path: string; message: string }[] = [];
+  for (const p of next.sso.values()) {
+    const [other] = await t<{ issuer: string }[]>`select issuer from member_identities where provider_id = ${p.id} and issuer <> ${p.issuer} limit 1`;
+    if (other) invalidProviders.push({ path: "ops/installation.yaml", message: `auth.providers.${p.id}: people linked accounts of ${other.issuer} under this name, so it cannot become ${p.issuer}: give the new provider another name` });
+  }
+  if (invalidProviders.length) throw invalid("config_invalid", "Configuration not valid", { invalid: invalidProviders });
+}
+
 /** Insert and activate a revision, with its bounded consequences. Caller holds config_active exclusively. */
 async function activate(ctx: Ctx, t: Tx, files: Files, actorId: string | null, parent: string | null, draftId: string | null, by?: { rule: ConfigRule; requestedBy: string }): Promise<string> {
   const id = newId("cf");
   const next = compile(id, files);
   const prev = parent ? await snapshotFor(ctx, parent, t) : null;
+  await checkIssuers(t, next);
+  // Every revision comes through here, and a merge only after `mayApply`: whoever changes people's files may read them.
+  const shared = sharedEmails(next.members.values());
+  if (shared.length) throw invalid("config_invalid", "Configuration not valid", { invalid: shared });
   await t`insert into config_revisions (id, parent_id, files, content_hash, actor_id, draft_id, rule, requested_by)
           values (${id}, ${parent}, ${t.json(files as never)}, ${contentHash(files)}, ${actorId}, ${draftId}, ${by?.rule ?? null}, ${by?.requestedBy ?? null})`;
   await t`insert into config_active (singleton, revision_id) values (1, ${id})
@@ -181,15 +218,8 @@ async function activate(ctx: Ctx, t: Tx, files: Files, actorId: string | null, p
   if (prev) {
     const removed = [...prev.members.keys()].filter((m) => !next.members.has(m));
     if (removed.length) {
-      await t`update members set disabled_at = now() where id = any(${removed}) and disabled_at is null`;
-      await t`update sessions set revoked_at = now() where member_id = any(${removed}) and revoked_at is null`;
-      await t`update passkeys set revoked_at = now() where member_id = any(${removed}) and revoked_at is null`;
-      // Their live claims end and their ephemeral wrappers are pruned (ADR 0014), whatever draft removed them; their
-      // history (People audit) records it as a suspension, as it records a People remove.
-      for (const m of removed.sort()) {
-        await endMemberWork(ctx, t, next, actorId, m, "removed");
-        await emit(t, { kind: "member.suspended", actor_id: actorId, payload: { member_id: m } });
-      }
+      // Whatever draft removed them. Their history (People audit) records it as a suspension, as it records a People remove.
+      await cutOff(ctx, t, next, actorId, removed, "removed");
       // Runs staged for a removed member (ADR 0004) would never start: take them off, whatever draft removed them.
       await t`update threads set run_for = null, run_mode = null, run_at = null, run_by = null where run_for = any(${removed})`;
       // Their projects (ADR 0009, I-6), whatever their state, go to whoever merged the removal when that is a person in
@@ -273,8 +303,11 @@ async function activate(ctx: Ctx, t: Tx, files: Files, actorId: string | null, p
   return id;
 }
 
-/** What Mue changes in the configuration itself, on nobody's authority: `people.own_agent` makes a person's own agent (ADR 0027). */
-export type ConfigRule = "people.own_agent";
+/**
+ * What Mue changes in the configuration itself, on nobody's authority: `people.own_agent` makes a person's own agent (ADR
+ * 0027), `people.sso_join` adds who a `domain_auto` tenant lets in (ADR 0030).
+ */
+export type ConfigRule = "people.own_agent" | "people.sso_join";
 
 /**
  * A revision Mue makes itself under a named rule, asked for by member `requestedBy`: only new files, so it never changes
@@ -397,6 +430,8 @@ export async function updateDraft(ctx: Ctx, by: string | Actor, id: string, expe
   if (d.created_by !== actorId) throw forbidden("only the draft's author edits it");
   const base = await snapshotFor(ctx, d.base_rev);
   const merged = { ...d.files, ...changes };
+  checkText(merged); // a draft from before the check may hold anything
+  checkYamlSize(merged);
   await checkScheduleOwners(ctx.sql, base, validateBundle(applyChanges(base.files, merged), { prior: base, ...(await readerOf(ctx, by, merged)) }));
   const [row] = await ctx.sql<DraftRow[]>`
     update config_drafts set files = ${ctx.sql.json(merged as never)}, diff_hash = ${diffHash(merged)}, version = version + 1
@@ -428,6 +463,56 @@ function checkUnchanged(cur: Snapshot, base: Snapshot, expect: Expect): void {
   for (const [p, e] of Object.entries(expect)) {
     if (e === "unchanged" && at(cur, p) !== at(base, p)) throw conflict("draft_conflict", "Configuration this draft was worked out from changed since it was made", { hint: "Recreate the draft from the current configuration." });
   }
+}
+
+/**
+ * The most text one file read as YAML may hold in a change, and all of them together. An installation of 137 such files
+ * has 139 KB in all, 3 KB in its largest. With the refusals in domain/config-yaml.ts this limits what the hostile files we
+ * know of cost; it promises no time, and does not bound a whole compile (a long chain of managers is still slow).
+ */
+const MAX_YAML = 256 * 1024;
+const MAX_CHANGE_YAML = 1024 * 1024;
+/** The longest path of a file in a change: looking for the channel above one reads each shorter path whole. */
+const MAX_PATH = 500;
+
+/** The `files` of a request as changes: each one's text, or null to delete it. Anything else is a 400, before a compiler reads it. */
+export function sentChanges(files: unknown): Changes {
+  if (files === undefined || files === null) return {};
+  if (typeof files !== "object" || Array.isArray(files)) throw new Problem(400, "bad_file", "files maps each configuration path to its text, or null to delete it");
+  const long = Object.keys(files).filter((p) => p.length > MAX_PATH);
+  if (long.length) {
+    throw invalid("bad_path", `A configuration path is at most ${MAX_PATH} characters`, {
+      invalid: shortened(long.map((path) => ({ path, message: `the path is ${path.length} characters: at most ${MAX_PATH}` }))),
+    });
+  }
+  checkText(files);
+  checkYamlSize(files);
+  return files;
+}
+
+function checkText(files: object): asserts files is Changes {
+  const wrong = Object.entries(files).filter(([, v]) => v !== null && typeof v !== "string");
+  if (wrong.length) {
+    throw new Problem(400, "bad_file", "A configuration file is text, or null to delete it", {
+      invalid: wrong.map(([path, v]) => ({ path, message: `the file's content must be a string (got ${Array.isArray(v) ? "a list" : typeof v === "object" ? "an object" : `a ${typeof v}`})` })),
+    });
+  }
+}
+
+/** Drafts the server writes itself are not held to these: an oversized file kept from before can still be edited by its own verbs. */
+function checkYamlSize(changes: Changes): void {
+  const kb = (n: number) => `${Math.ceil(n / 1024)} KB`;
+  const wrong: { path: string; message: string }[] = [];
+  let all = 0;
+  for (const [path, text] of Object.entries(changes)) {
+    // Every file the compiler reads as YAML: a lead template's front matter too.
+    if (text === null || !(path.endsWith(".yaml") || path.startsWith("policies/leads/"))) continue;
+    const size = Buffer.byteLength(text);
+    all += size;
+    if (size > MAX_YAML) wrong.push({ path, message: `the file is ${kb(size)}: a configuration file is at most ${kb(MAX_YAML)}` });
+  }
+  if (!wrong.length && all > MAX_CHANGE_YAML) wrong.push({ path: "", message: `the YAML files changed are ${kb(all)} together: at most ${kb(MAX_CHANGE_YAML)} in one change, so split it` });
+  if (wrong.length) throw invalid("config_invalid", "Configuration not valid", { invalid: wrong });
 }
 
 function validatePaths(changes: Changes): void {
@@ -465,6 +550,27 @@ export function mayApply(base: Snapshot, next: Snapshot, actor: Actor, changes: 
     const owners = new Set([...base.members.values(), ...next.members.values()].filter((m) => m.role === "owner").map((m) => m.id));
     for (const id of owners) {
       if (above(base, id) !== above(next, id)) return { ok: false, why: `owner changes need an owner: who is above @${(next.members.get(id) ?? base.members.get(id))!.handle} would change` };
+    }
+  }
+  // An address on a member's file signs its holder in as them (ADR 0030), which outlives a claim or wake as a ticket does:
+  // only a member's own session changes one (`issueTicketAs`, ADR 0013). By member ID, so a renamed file is no change.
+  // Said to administrators alone: anyone else is refused below, without learning whether the addresses they wrote are the member's.
+  if (adminActor(who, actor) && !ownSession(actor)) {
+    const emails = (s: Snapshot, id: string) => canonical([...(s.members.get(id)?.emails ?? [])].sort());
+    for (const m of next.members.values()) {
+      if (emails(base, m.id) !== emails(next, m.id)) return { ok: false, why: `@${m.handle}'s \`emails\` sign them in, so they are changed from a member's own session, never from a claim or a lead session` };
+    }
+  }
+  // Who a sign-in provider lets in, and the values only Mue uses, its client's among them (ADR 0030): a claim that could change
+  // either would open a door that outlives it, or have a stored value handed to a run. A person's, in their own session.
+  if (adminActor(who, actor) && !(ownSession(actor) && who.members.get(actor.memberId)?.kind === "human")) {
+    const providers = (s: Snapshot) => canonical([...s.sso.values()].map((p) => ({ ...p, tenants: [...p.tenants] })).sort((a, b) => (a.id < b.id ? -1 : 1)));
+    if (providers(base) !== providers(next)) return { ok: false, why: "`auth.providers` says who signs in here, so a person who administers Mue changes it from their own session, never an agent, a claim or a lead session" };
+    for (const name of new Set([...base.secrets.keys(), ...next.secrets.keys()])) {
+      const was = base.secrets.get(name), now = next.secrets.get(name);
+      if ((was?.delivery === "server" || now?.delivery === "server") && canonical(was ?? null) !== canonical(now ?? null)) {
+        return { ok: false, why: `secret '${name}' is Mue's own (\`delivery: server\`), so a person who administers Mue changes it from their own session, never an agent, a claim or a lead session` };
+      }
     }
   }
   // Remotes send repository history off the server: owners only.
@@ -651,6 +757,7 @@ export async function mergeDraft(ctx: Ctx, actor: Actor, id: string, expectedVer
   const d = await getDraft(ctx, id);
   if (d.status !== "open") throw conflict("draft_closed", `draft is ${d.status}`);
   if (d.version !== expectedVersion || d.diff_hash !== expectedHash) throw conflict("draft_changed", "The draft changed since you reviewed it");
+  checkText(d.files); // a draft from before the check may hold anything
   const base = await snapshotFor(ctx, d.base_rev);
   const cur = configOf(await active(ctx));
   // One authority gate before anything that compares revisions: who the merger is by the current revision, what the
@@ -870,21 +977,8 @@ export async function adaptersDraft(ctx: Ctx, actor: Actor) {
   return { draft: d.id, version: d.version, diff_hash: d.diff_hash, files };
 }
 
-/**
- * `mue-server admin drop-run-adapters`: before an older server is put back, which refuses the key. It takes
- * `adapter: t3code` out of every stored revision, in place: threads stay pinned to the revisions they are on, and
- * restoring the active one alone would leave that server unable to read theirs. A revision reads the same without the
- * key, so none changes meaning. A file it cannot rewrite stops it, and no revision is changed. Open drafts are not changed.
- */
-export async function dropRunAdapters(ctx: Ctx): Promise<{ revisions: number }> {
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    return { revisions: await rewriteRevisions(t, "adapter", (files) => changedRuns(files, dropAdapter)) };
-  });
-}
-
 /** Rewrites every stored revision `change` changes, in place; returns how many. Only those whose text matches `may` are read. Caller holds `config_active`. */
-export async function rewriteRevisions(t: Tx, may: string, change: (files: Files) => Changes): Promise<number> {
+async function rewriteRevisions(t: Tx, may: string, change: (files: Files) => Changes): Promise<number> {
   let revisions = 0;
   for (const { id } of await t<{ id: string }[]>`select id from config_revisions where files::text ~ ${may} order by number`) {
     const [row] = await t<{ files: Files }[]>`select files from config_revisions where id = ${id} for update`;
@@ -898,76 +992,34 @@ export async function rewriteRevisions(t: Tx, may: string, change: (files: Files
 }
 
 /**
- * `mue-server admin drop-run-overrides`: before a server from before run overrides (ADR 0023) is put back. That server
- * would start the channel's run on a thread whose `run_key` says another, and refuses the new configuration keys. So every
- * reroute is lifted (`liftAll`), every override ends (`dropOverrides`), and `overflow`, `run_override` and a lead template's `run` come out of every stored
- * revision, in place as `dropRunAdapters` does. What they said is lost: a backup keeps it.
+ * `mue-server admin drop-step-environments`: before a server from before `run.environment` on a wrapper's step (ADR 0029) is
+ * put back, which refuses it, also in a revision a thread is pinned to. It comes out of every stored revision, in place, so
+ * those steps go to any wrapper that offers their run. A cloud runner's `environment` stays.
  */
-export async function dropRunOverrides(ctx: Ctx): Promise<{ revisions: number; threads: number }> {
+export async function dropStepEnvironments(ctx: Ctx): Promise<{ revisions: number }> {
   return tx(ctx.sql, async (t) => {
     await t`select revision_id from config_active for update`;
-    await liftAll(ctx, t);
-    const threads = await dropOverrides(ctx, t);
-    return { threads, revisions: await rewriteRevisions(t, "overflow|run_override|reroute|options|policies/leads/", droppedOverrides) };
+    return { revisions: await rewriteRevisions(t, "environment", droppedStepEnvironments) };
   });
 }
 
 /**
- * `mue-server admin drop-reroutes`: before a server from before channel reroutes (ADR 0023) is put back. That server
- * knows no reroute, so it would start the channel's run on a thread whose `run_key` names the reroute's, and it refuses
- * `ops.reroute`. So every reroute is lifted (`liftAll`) and the key comes out of every stored revision, in place.
+ * `mue-server admin drop-sso`: before a server from before sign-in providers (ADR 0030) is put back. It refuses `auth:`,
+ * `emails:` and `delivery: server`, also in a revision a thread is pinned to, so they come out of every stored revision, in
+ * place. It also knows neither what ends a session early (`reauth_at`) nor linked accounts, which it would leave linked when it suspends
+ * someone: so those sessions end, unused tickets that would hand such an end on, or that need a terminal's verifier, are void,
+ * and every account is unlinked, its refresh token gone. Open requests to join, which nobody could answer there, are deleted; a
+ * denial stays, for when providers are back.
  */
-export async function dropReroutes(ctx: Ctx): Promise<{ revisions: number; reroutes: number }> {
+export async function dropSso(ctx: Ctx): Promise<{ revisions: number; sessions: number; identities: number }> {
   return tx(ctx.sql, async (t) => {
     await t`select revision_id from config_active for update`;
-    const reroutes = await liftAll(ctx, t);
-    return { reroutes, revisions: await rewriteRevisions(t, "reroute|options", droppedReroutes) };
-  });
-}
-
-/**
- * `mue-server admin drop-run-options`: before a server from before a run's options (ADR 0023) is put back, which refuses
- * them on T3 Code's runs. They come out of every stored revision, in place. Overrides and reroutes keep theirs: that
- * server reads the rest of each, and not the options.
- */
-export async function dropRunOptions(ctx: Ctx): Promise<{ revisions: number }> {
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    return { revisions: await rewriteRevisions(t, "options", droppedOptions) };
-  });
-}
-
-/**
- * `mue-server admin drop-contacts`: before a server from before Rolodex (ADR 0024) is put back. It refuses `contacts:` in
- * taxonomy/tags.yaml, also in a revision a thread is pinned to, so the key comes out of every stored revision, in place.
- */
-export async function dropContacts(ctx: Ctx): Promise<{ revisions: number }> {
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    return { revisions: await rewriteRevisions(t, "contacts", droppedContacts) };
-  });
-}
-
-/**
- * `mue-server admin drop-contact-agents`: before a server from before agents wrote in Rolodex (ADR 0024) is put back. It
- * refuses `contacts: agents:`, so the key comes out of every stored revision, in place; the rest of `contacts:` stays.
- */
-export async function dropContactAgents(ctx: Ctx): Promise<{ revisions: number }> {
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    return { revisions: await rewriteRevisions(t, "contacts", droppedContactAgents) };
-  });
-}
-
-/**
- * `mue-server admin drop-dms`: before a server from before Slack DM assistants (ADR 0026) is put back. It refuses `dm:` in
- * ops/connectors.yaml, also in a revision a thread is pinned to, so the key comes out of every stored revision, in place.
- * It also does not ask whose DM a link is before it posts there, so every DM's link goes: it posts to no DM.
- */
-export async function dropDms(ctx: Ctx): Promise<{ revisions: number; links: number }> {
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    const links = (await t`delete from connector_threads where dm_user is not null`).count;
-    return { revisions: await rewriteRevisions(t, "ops/connectors.yaml", droppedDms), links };
+    const sessions = (await t`update sessions set revoked_at = now() where (identity_id is not null or reauth_at is not null) and revoked_at is null`).count;
+    await t`update enrolment_tickets set expires_at = created_at where (reauth_at is not null or identity_id is not null or challenge is not null) and used_at is null and expires_at > now()`;
+    const identities = (await t`update member_identities set revoked_at = coalesce(revoked_at, now()), revoke_reason = coalesce(revoke_reason, 'drop-sso'), refresh_token_enc = null
+                                where revoked_at is null or refresh_token_enc is not null`).count;
+    await t`delete from signup_requests where status = 'pending'`;
+    // Every revision has these files: read them all, since a key may be written in more ways than a pattern finds.
+    return { sessions, identities, revisions: await rewriteRevisions(t, "ops/installation.yaml|people/members/|secrets.yaml", droppedSso) };
   });
 }

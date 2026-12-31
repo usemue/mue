@@ -55,7 +55,8 @@ function checkSuperuser(data: string, socketDir: string, port: number, owner: st
 /**
  * Start the cluster in `dir`, or take the one running there. Only its OS user reaches it: the folders are 0700 and the
  * superuser signs in as that user (`peer`); any other role gives its password. Both are put right at every start, for
- * clusters made before. `throwaway` (the testkit's) trades crash safety for speed.
+ * clusters made before. `throwaway` (the testkit's) trades crash safety for speed, and runs no autovacuum: the
+ * transaction of its analyze would hold events back from a test that reads them once (`tail`, events.ts).
  */
 export async function startCluster(dir: string, port = 5432, opts: { throwaway?: boolean } = {}): Promise<Cluster> {
   const data = `${dir}/data`;
@@ -79,7 +80,7 @@ export async function startCluster(dir: string, port = 5432, opts: { throwaway?:
   if (!existsSync(pid)) {
     await run([
       "pg_ctl", "-D", data, "-l", `${dir}/pg.log`, "-w", "-o",
-      `-c listen_addresses='' -c unix_socket_directories='${socketDir}' -p ${port}${opts.throwaway ? " -c fsync=off" : ""} -c max_prepared_transactions=0`,
+      `-c listen_addresses='' -c unix_socket_directories='${socketDir}' -p ${port}${opts.throwaway ? " -c fsync=off -c autovacuum=off" : ""} -c max_prepared_transactions=0`,
       "start",
     ]);
   } else if (rewritten) {

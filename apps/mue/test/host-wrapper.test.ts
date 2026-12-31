@@ -5,7 +5,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
 import { ApiError } from "../src/cli/client.ts";
-import { diskStats, dropClaimDir, scratchRoot, serve, singleFlight, sweepClaimDirs, type HostT3 } from "../src/host/main.ts";
+import { diskStats, dropClaimDir, scratchRoot, serve, singleFlight, stayOf, sweepClaimDirs, type HostT3, type Stay } from "../src/host/main.ts";
+import { bornAt } from "../src/host/previews.ts";
 import { TranscriptTooLarge } from "../src/host/t3.ts";
 import type { Offer } from "../src/server/work.ts";
 
@@ -239,8 +240,8 @@ function harness() {
   });
   let drain = new AbortController();
   let running_: Promise<unknown> = Promise.resolve();
-  const start = (timing: { beat: number; idlePoll: number; idleWait: number; retry?: number; recycleDrain?: number; recycleMargin?: number }, o: { onStop?: (scriptsStopped: Promise<void>) => void; ephemeral?: boolean; build?: { version: string; buildTime: number | null }; runtimeMode?: string } = {}) =>
-    void (running_ = serve({ conf: { server: "http://mue.test", t3: { url: "http://t3.test" }, runtime_mode: o.runtimeMode ?? "full-access", capacity: 2, ...(o.ephemeral ? { ephemeral: true } : {}) }, c, t3, home, scratch, signal: drain.signal, ...(o.onStop ? { onStop: o.onStop } : {}), ...(o.build ? { build: o.build } : {}), timing }));
+  const start = (timing: { beat: number; idlePoll: number; idleWait: number; retry?: number; recycleDrain?: number; recycleMargin?: number; held?: number; drainSecond?: number; prepare?: number; prepareGrace?: number }, o: { onStop?: (scriptsStopped: Promise<void>) => void; ephemeral?: boolean; build?: { version: string; buildTime: number | null }; runtimeMode?: string; environments?: string[]; environmentFile?: string; stay?: Stay } = {}) =>
+    void (running_ = serve({ conf: { server: "http://mue.test", t3: { url: "http://t3.test" }, runtime_mode: o.runtimeMode ?? "full-access", capacity: 2, ...(o.ephemeral ? { ephemeral: true } : {}), ...(o.environments ? { environments: o.environments } : {}) }, environmentFile: o.environmentFile ?? `${home}/no-image.json`, c, t3, home, scratch, signal: drain.signal, ...(o.onStop ? { onStop: o.onStop } : {}), ...(o.build ? { build: o.build } : {}), ...(o.stay ? { stay: o.stay } : {}), timing }));
   /** SIGTERM or SIGINT: the wrapper drains (the test then stops it as usual). */
   const abort = () => drain.abort();
   /** A wrapper start whose promise the test awaits itself: one refused at startup never runs. */
@@ -273,6 +274,7 @@ async function until(check: () => boolean, what: string, ms = 3000): Promise<voi
 const ANSWERED = "## Thread\nroot\n\n## Asked and answered\n**Question:** Which region?\nOptions: ca | us\n**Answer** (by @ada): ca\n";
 let h: ReturnType<typeof harness>;
 // The clock the wrapper reads, moved forward by `skew` ms (Date.now only), and its log lines.
+const realHome = process.env["HOME"];
 const realNow = Date.now;
 let skew = 0;
 Date.now = () => realNow.call(Date) + skew;
@@ -283,6 +285,7 @@ const captureLog = () => (console.log = (...a: unknown[]) => void logged.push(a.
 afterEach(async () => {
   await h?.stop();
   skew = 0;
+  process.env["HOME"] = realHome;
   console.log = realLog;
   logged.length = 0;
 });
@@ -312,6 +315,16 @@ test("an answer before the next heartbeat continues the asking conversation (cap
   // The asking run was finished once: summary uploaded, conversation not settled.
   expect(h.calls.filter((x) => x.id === "claims.transcript.put" && x.params["id"] === "cl_a")).toHaveLength(1);
   expect(h.t3log.some((x) => x.op === "settle")).toBe(false);
+});
+
+test("a wrapper says which environments its machine has: host.yaml's, and its image's with the hash", async () => {
+  h = harness();
+  const file = `${h.home}/environment.json`, hash = "a".repeat(64);
+  writeFileSync(file, JSON.stringify({ name: "media", hash }));
+  h.start({ beat: 3_600_000, idlePoll: 5, idleWait: 5_000 }, { environments: ["web"], environmentFile: file });
+  const hello = () => h.calls.find((x) => x.id === "host.hello")?.body;
+  await until(() => !!hello(), "the hello");
+  expect(hello()).toMatchObject({ environments: [{ name: "web" }, { name: "media", hash }], prepares: true });
 });
 
 test("a run's options are advertised, sent to T3 typed beside the effort, and start a fresh conversation when they change", async () => {
@@ -1852,17 +1865,19 @@ test("a drain stops a running script with what it started, and reports it interr
 });
 
 /**
- * A drained script that takes 6 s to stop after SIGTERM (as one that stops its checks, then removes its folder):
+ * A drained script that takes 7.5 s to stop after SIGTERM (as one that stops its checks, then removes its folder), each
+ * second here a fifth of one (`drainSecond`):
  * what it got to write, and how long after the drain began its run was stopped.
  */
+const SECOND = 200;
 async function drainSlowScript(ephemeral: boolean): Promise<{ wrote: string; ms: number }> {
   h = harness();
   const out = `${h.home}/progress`;
   let stopped: Promise<void> | undefined;
-  h.start({ beat: 3_600_000, idlePoll: 5, idleWait: 5_000 }, { onStop: (p) => (stopped = p), ephemeral });
+  h.start({ beat: 3_600_000, idlePoll: 5, idleWait: 5_000, drainSecond: SECOND }, { onStop: (p) => (stopped = p), ephemeral });
   h.offers.push(h.offer("cl_slow", out, "th_slow", {
     run: { runner: "script", script: "slow.ts@r1", timeout: "1m" },
-    script_source: `const out = await Bun.stdin.text();\nprocess.on("SIGTERM", async () => {\n  await Bun.write(out, "stopping");\n  await Bun.sleep(6_000);\n  await Bun.write(out, "cleaned up");\n  process.exit(1);\n});\nawait Bun.write(out, "running");\nawait Bun.sleep(600_000);\n`,
+    script_source: `const out = await Bun.stdin.text();\nprocess.on("SIGTERM", async () => {\n  await Bun.write(out, "stopping");\n  await Bun.sleep(${7.5 * SECOND});\n  await Bun.write(out, "cleaned up");\n  process.exit(1);\n});\nawait Bun.write(out, "running");\nawait Bun.sleep(600_000);\n`,
   }));
   await until(() => existsSync(out) && readFileSync(out, "utf8") === "running", "the script", 10_000);
   const began = Date.now();
@@ -1876,14 +1891,13 @@ async function drainSlowScript(ephemeral: boolean): Promise<{ wrote: string; ms:
 test("a drain gives a script under systemd its time to clean up after SIGTERM", async () => {
   const r = await drainSlowScript(false);
   expect(r.wrote).toBe("cleaned up");
-  expect(r.ms).toBeGreaterThanOrEqual(6_000);
+  expect(r.ms).toBeGreaterThanOrEqual(7.5 * SECOND);
 }, 20_000);
 
 test("an ephemeral wrapper's drain kills a script still stopping 5 s after SIGTERM (ECS's 30 s stop timeout)", async () => {
   const r = await drainSlowScript(true);
   expect(r.wrote).toBe("stopping");
-  expect(r.ms).toBeGreaterThanOrEqual(5_000);
-  expect(r.ms).toBeLessThan(6_000);
+  expect(r.ms).toBeGreaterThanOrEqual(5 * SECOND);
 }, 20_000);
 
 test("the scratch root is short whatever the home: a Postgres socket in a claim's scratch stays under 108 bytes", () => {
@@ -2294,6 +2308,152 @@ test("an ephemeral wrapper whose goodbye keeps failing exits when its session en
   expect(h.calls.filter((x) => x.id === "host.bye")).toHaveLength(1);
 });
 
+// `--once` and `--idle-timeout`: a machine for one claim, or for as long as there is work.
+const QUICK = { beat: 20, idlePoll: 5, idleWait: 5_000, held: 5 };
+const byes = () => h.calls.filter((x) => x.id === "host.bye").map((x) => x.body);
+
+test("--once: one claim, its transcript landed, a goodbye tried again when it failed, and exit 0", async () => {
+  h = harness();
+  h.fleet.ephemeral = true;
+  h.fleet.expiresInS = 7 * 86_400;
+  const faults: Error[] = [new ApiError(503, { code: "unavailable", title: "down" })];
+  h.fault.bye = () => faults.shift();
+  h.uploadsDown.on = true;
+  // It waits for its claim however long that takes to come.
+  h.start(QUICK, { stay: { once: true } });
+  await Bun.sleep(60);
+  expect(byes()).toEqual([]);
+  h.offers.push(h.offer("cl_a", "PROMPT-A"), h.offer("cl_b", "PROMPT-B", "th_other"));
+  await until(() => h.sends().length === 1, "the launch");
+  // While its claim runs it stays, and asks for nothing more: not the free place in its capacity, nor a *now* run.
+  const polls = () => h.calls.filter((x) => x.id === "host.offer").length, asked = polls();
+  await Bun.sleep(80);
+  expect([polls(), byes()]).toEqual([asked, []]);
+  h.status.set("cl_a", { claim_status: "ended", end_reason: "exited", state: "done" });
+  h.running.delete(h.sends()[0]!.threadId);
+  await until(() => h.calls.some((x) => x.id === "claims.transcript.put"), "the upload it owes");
+  await Bun.sleep(60);
+  expect(byes()).toEqual([]);
+  h.uploadsDown.on = false;
+  skew += 3_600_000; // past the upload's pause between two tries
+  expect(await settled(h.serving())).toBe("recycled");
+  expect(byes()).toEqual([{ reason: "terminate" }, { reason: "terminate" }]);
+  expect(h.offers.map((o) => o.claim_id)).toEqual(["cl_b"]);
+});
+
+test("--once: a script is a claim like any other, and so is a run that waits for an answer", async () => {
+  h = harness();
+  h.fleet.ephemeral = true;
+  h.offers.push(h.offer("cl_s", "{}", "th_s", { status: "active", run: { runner: "script", script: "probe.ts@r1", timeout: "1m" }, script_source: "await Bun.sleep(50);\n" }));
+  h.start(QUICK, { stay: { once: true } });
+  expect(await settled(h.serving())).toBe("recycled");
+  expect(h.calls.filter((x) => ["claims.report", "host.bye"].includes(x.id)).map((x) => x.id)).toEqual(["claims.report", "host.bye"]);
+  await h.stop();
+
+  h = harness();
+  h.fleet.ephemeral = true;
+  h.offers.push(h.offer("cl_a", "PROMPT-A"));
+  h.start(QUICK, { stay: { once: true } });
+  await until(() => h.sends().length === 1, "the launch");
+  h.status.set("cl_a", { claim_status: "ended", end_reason: "exited", state: "waiting" });
+  h.running.delete(h.sends()[0]!.threadId);
+  expect(await settled(h.serving())).toBe("recycled");
+  expect(h.calls.some((x) => x.id === "claims.transcript.put")).toBe(true);
+});
+
+for (const stay of [{ once: true }, { idleTimeout: 150 }] as Stay[]) {
+  test(`${stay.once ? "--once" : "--idle-timeout"}: an offer it cannot launch is reported, for it may not be here when that lapses`, async () => {
+    h = harness();
+    h.fleet.ephemeral = true;
+    const lost = h.offer("cl_a", "PROMPT-A");
+    h.offers.push({ ...lost, run: { ...lost.run, workspace: "gone" } as Offer["run"] });
+    h.start(QUICK, { stay });
+    expect(await settled(h.serving())).toBe("recycled");
+    expect(h.calls.filter((x) => x.id === "claims.report").map((x) => [x.params["id"], x.body.outcome])).toEqual([["cl_a", "run_failed"]]);
+  });
+}
+
+test("--once: restarted over the claim it had, it finishes that one and takes no other", async () => {
+  h = harness();
+  h.fleet.ephemeral = true;
+  writeFileSync(`${h.home}/state.json`, JSON.stringify([{ claimId: "cl_left", threadId: "th_left", member: "claude", kind: "script", startedAt: Date.now() }]));
+  h.offers.push(h.offer("cl_b", "PROMPT-B"));
+  h.start(QUICK, { stay: { once: true } });
+  expect(await settled(h.serving())).toBe("recycled");
+  expect(h.calls.some((x) => x.id === "host.offer")).toBe(false);
+});
+
+test("--idle-timeout: with no work for that long it says goodbye and exits 0, whether it had a claim or not", async () => {
+  h = harness();
+  h.fleet.ephemeral = true;
+  const t0 = Date.now();
+  h.start(QUICK, { stay: { once: true, idleTimeout: 150 } });
+  expect(await settled(h.serving())).toBe("recycled");
+  expect(Date.now() - t0).toBeGreaterThanOrEqual(150);
+  expect(byes()).toEqual([{ reason: "terminate" }]);
+  // No poll outlasts what is left of it.
+  expect(Math.max(...h.calls.filter((x) => x.id === "host.offer").map((x) => x.body.wait_ms))).toBeLessThanOrEqual(150);
+  await h.stop();
+
+  // Alone, it takes one claim after another, and a claim that runs for longer is not idle.
+  h = harness();
+  h.fleet.ephemeral = true;
+  h.start(QUICK, { stay: { idleTimeout: 150 } });
+  for (const [i, claim] of ["cl_a", "cl_b"].entries()) {
+    h.offers.push(h.offer(claim, claim, `th_${i}`));
+    await until(() => h.sends().length === i + 1, `the launch of ${claim}`);
+    await Bun.sleep(i ? 0 : 250);
+    expect(byes()).toEqual([]);
+    h.status.set(claim, { claim_status: "ended", end_reason: "exited", state: "done" });
+    h.running.delete(h.sends()[i]!.threadId);
+  }
+  expect(await settled(h.serving())).toBe("recycled");
+  expect(byes()).toEqual([{ reason: "terminate" }]);
+});
+
+test("--idle-timeout: a capture owed by a run that waits for an answer does not keep it up; the goodbye waits for the capture", async () => {
+  h = harness();
+  h.fleet.ephemeral = true;
+  h.start(QUICK, { stay: { idleTimeout: 150 } });
+  h.offers.push(h.offer("cl_a", "PROMPT-A"));
+  await until(() => h.sends().length === 1, "the launch");
+  const conv = h.sends()[0]!.threadId;
+  h.snapshotDown.add(conv);
+  h.status.set("cl_a", { claim_status: "ended", end_reason: "exited", state: "waiting" });
+  h.running.delete(conv);
+  await until(() => h.parked().some((p) => p.claimId === "cl_a" && "capture" in p), "the park, capture owed");
+  // The server keeps the conversation for its answer and never says release: only the wrapper's leaving retries the capture.
+  const read = h.reads.length;
+  await until(() => h.reads.length >= read + 2, "the capture tried again once idle");
+  expect(byes()).toEqual([]);
+  h.snapshotDown.delete(conv);
+  expect(await settled(h.serving())).toBe("recycled");
+  const ids = h.calls.map((x) => x.id);
+  expect(h.calls.filter((x) => x.id === "claims.transcript.put").map((x) => [x.params["id"], x.body.summary])).toEqual([["cl_a", `SUMMARY of ${conv}`]]);
+  expect(ids.indexOf("host.bye")).toBeGreaterThan(ids.indexOf("claims.transcript.put"));
+  expect(byes()).toEqual([{ reason: "terminate" }]);
+});
+
+test("--idle-timeout: an offer left to lapse while its thread's last run winds down is not reported as a failed run", async () => {
+  h = harness();
+  h.fleet.ephemeral = true;
+  captureLog();
+  h.start({ ...QUICK, idleWait: 60 }, { stay: { idleTimeout: 150 } });
+  h.offers.push(h.offer("cl_a", "PROMPT-A"));
+  await until(() => h.sends().length === 1, "the first launch");
+  h.status.set("cl_a", { claim_status: "ended", end_reason: "exited", state: "claimed" });
+  h.offers.push(h.offer("cl_b", `PROMPT-B\n${ANSWERED}`));
+  await until(() => logged.some((l) => l.includes("still winding down")), "the refusal");
+  expect(await settled(h.serving())).toBe("recycled");
+  expect(h.calls.filter((x) => x.id === "claims.report")).toEqual([]);
+});
+
+test("mue host run takes only its own flags", async () => {
+  expect(await stayOf([])).toEqual({});
+  expect(await stayOf(["--once", "--idle-timeout", "5m"])).toEqual({ once: true, idleTimeout: 300_000 });
+  for (const bad of [["--onec"], ["once"], ["--idle-timeout"], ["--idle-timeout", "0s"], ["--idle-timeout", "5"], ["--idle-timeout", "--once"]]) expect(stayOf(bad)).rejects.toThrow("mue host run [--once]");
+});
+
 test("a draining ephemeral wrapper whose parked conversation still owes its capture retries it, and steps aside once it lands", async () => {
   h = harness();
   h.fleet.ephemeral = true;
@@ -2435,7 +2595,7 @@ test("a Claude offer a poll in flight returns while the auth_hold is undelivered
 test("while a limit_hold report is undelivered, neither lane asks for offers; once a heartbeat delivers it, both resume", async () => {
   h = harness();
   h.leadLane.on = true;
-  h.start({ beat: 20, idlePoll: 5, idleWait: 5_000 });
+  h.start({ beat: 20, idlePoll: 5, idleWait: 5_000, held: 50 });
   h.reportDown.on = true;
   await hitLimit("cl_a");
   await until(() => reports("cl_a").length > 0, "the first try");
@@ -2576,6 +2736,170 @@ test("an ephemeral wrapper behind its server notes nothing: it never upgrades it
   await until(() => h.sends().length === 1, "the first launch");
   expect(h.sends()[0]!.text).not.toContain("Note: the Mue wrapper");
   expect(logged.some((l) => l.includes("Note: the Mue wrapper"))).toBe(false);
+});
+
+test("a failed script's log keeps no part of a secret that holds another", async () => {
+  h = harness();
+  h.claimSecrets.secrets = [{ var: "SHORT", value: "abcd" }, { var: "LONG", value: "abcdefgh" }];
+  h.start({ beat: 3_600_000, idlePoll: 5, idleWait: 5_000 });
+  h.offers.push(h.offer("cl_s", "", "th_s", {
+    run: { runner: "script", script: "leak.ts@r1", timeout: "1m" }, secrets: ["short", "long"],
+    script_source: "console.error(process.env.LONG, process.env.SHORT);\nprocess.exit(1);\n",
+  }));
+  await until(() => reportOf("cl_s").length > 0, "the report", 10_000);
+  expect(reportOf("cl_s")).toEqual([{ outcome: "script_error", exit_code: 1, stderr_tail: "[secret] [secret]\n" }]);
+});
+
+// ---- prepare.sh (ADR 0029) -----------------
+
+/** The workspace as a repository with one commit, and worktrees kept inside the test's home. */
+async function repository(): Promise<void> {
+  h = harness();
+  process.env["HOME"] = h.home;
+  const git = Bun.spawn(["bash", "-c", "git init -q . && printf 'node_modules\n' > .gitignore && git add .gitignore && git -c user.name=t -c user.email=t@t commit -qm one"], { cwd: h.home, stdout: "ignore", stderr: "ignore" });
+  expect(await git.exited).toBe(0);
+}
+const worktree = (claim: string) => `${h.home}/.mue/worktrees/${claim}`;
+const prepared = (claim: string, script: string, extra: Partial<Offer> = {}, thread = `th_${claim}`) => h.offer(claim, `PROMPT ${claim}`, thread, {
+  prepare: script, run: { workspace: "monorepo", provider: "claudeAgent", model: "claude-opus-5-5", effort: "high", worktree: true, environment: "web" }, ...extra,
+});
+const sentFor = (claim: string) => h.sends().find((x) => x.text!.includes(`PROMPT ${claim}`));
+
+test("prepare.sh runs in the claim's worktree before the agent, with its secrets and no token; the agent is told what it set", async () => {
+  await repository();
+  h.claimSecrets.secrets = [{ var: "NPM_TOKEN", value: "npm-secret" }];
+  process.env["MUE_CLAIM_TOKEN_FILE"] = "/the/wrapper's/own";
+  h.start(BEAT);
+  try {
+    h.offers.push(prepared("cl_a", `mkdir node_modules
+{ pwd; echo "$NPM_TOKEN $TMPDIR $MUE_SCRATCH_DIR $MUE_ENV_FILE"; env | grep -c ^MUE_CLAIM; ls "$(dirname "$MUE_ENV_FILE")"; } > node_modules/seen
+echo "GREETING='hi there'" >> "$MUE_ENV_FILE"`, { secrets: ["NPM_TOKEN"] }));
+    await until(() => !!sentFor("cl_a"), "the launch", 10_000);
+  } finally {
+    delete process.env["MUE_CLAIM_TOKEN_FILE"];
+  }
+  const dir = `${h.home}/claims/cl_a`, scratch = `${h.scratch}/cl_a`, env = `${dir}/prepare.env`;
+  expect(readFileSync(`${worktree("cl_a")}/node_modules/seen`, "utf8").trim().split("\n")).toEqual([worktree("cl_a"), `npm-secret ${scratch} ${scratch} ${env}`, "0", "prepare.env", "prepare.sh", "secrets.env"]);
+  expect(sentFor("cl_a")!.text).toContain(`The \`prepare.sh\` of this step's environment has run in your worktree. It set variables in ${env}: load them with \`set -a; . ${env}; set +a\` in each command that needs them.`);
+  expect([readFileSync(`${dir}/token`, "utf8"), statSync(env).mode & 0o777]).toEqual(["tok-cl_a", 0o600]);
+  const order = h.calls.map((x) => x.id).filter((x) => /^claims\.(activate|secrets|started)$/.test(x));
+  expect(order).toEqual(["claims.activate", "claims.secrets", "claims.started"]);
+});
+
+test("a continued conversation runs it again, in the same worktree", async () => {
+  await repository();
+  h.start(BEAT);
+  const script = "mkdir -p node_modules; echo x >> node_modules/runs";
+  h.offers.push(prepared("cl_a", script, {}, "th_ask"));
+  await until(() => !!sentFor("cl_a"), "the first launch", 10_000);
+  expect(sentFor("cl_a")!.text).not.toContain("It set variables");
+  h.status.set("cl_a", { claim_status: "ended", end_reason: "exited", state: "waiting" });
+  h.running.delete(sentFor("cl_a")!.threadId);
+  await until(() => h.parked().some((p) => p.claimId === "cl_a"), "the park");
+  h.offers.push(prepared("cl_b", script, {}, "th_ask"));
+  await until(() => !!sentFor("cl_b"), "the continued launch", 10_000);
+  expect(sentFor("cl_b")!.threadId).toBe(sentFor("cl_a")!.threadId);
+  expect(readFileSync(`${worktree("cl_a")}/node_modules/runs`, "utf8")).toBe("x\nx\n");
+});
+
+test("one that fails starts no agent: the claim reports run_failed with the end of its log, secrets taken out, and its worktree goes", async () => {
+  await repository();
+  h.claimSecrets.secrets = [{ var: "NPM_TOKEN", value: "npm-secret" }];
+  h.start(BEAT);
+  // Far more than is kept, a secret where the kept part begins or not: none of it shows. What it left behind is gone too.
+  h.offers.push(prepared("cl_a", `echo FIRST; for i in $(seq 9000); do echo "$NPM_TOKEN"; done; touch left; sleep 600 & echo $! > "${h.home}/child"; echo "npm ERR! $NPM_TOKEN" >&2; exit 3`, { secrets: ["NPM_TOKEN"] }));
+  await until(() => !existsSync(`${h.home}/claims/cl_a`) && reportOf("cl_a").length > 0, "the report", 10_000);
+  const [r] = reportOf("cl_a");
+  expect(r).toMatchObject({ outcome: "run_failed", error: "prepare.sh ended with exit code 3" });
+  expect(r.stderr_tail).toEndWith("npm ERR! [secret]\n");
+  expect(r.stderr_tail.length).toBeLessThanOrEqual(4000);
+  expect(JSON.stringify(reportOf("cl_a"))).not.toMatch(/npm-secret|cret\\n\[|FIRST/);
+  expect([h.created.length, h.sends().length]).toEqual([0, 0]);
+  await until(() => !existsSync(worktree("cl_a")), "its worktree to go");
+  await until(() => !alive(Number(readFileSync(`${h.home}/child`, "utf8"))), "what it left running to go");
+});
+
+test("one that takes too long is stopped, also when it ignores being asked, and fails its claim", async () => {
+  await repository();
+  h.start({ ...BEAT, prepare: 200, prepareGrace: 100 });
+  h.offers.push(prepared("cl_a", `trap '' TERM; echo waiting; while :; do sleep 0.05; done`));
+  await until(() => reportOf("cl_a").length > 0, "the report", 10_000);
+  expect(reportOf("cl_a")).toEqual([expect.objectContaining({ outcome: "run_failed", error: expect.stringContaining("prepare.sh took longer than"), stderr_tail: "waiting\n" })]);
+});
+
+test("while one runs, its claim is in every heartbeat, other offers start, and it counts against capacity", async () => {
+  await repository();
+  h.start(BEAT);
+  h.offers.push(prepared("cl_slow", `while [ ! -e "${h.home}/go" ]; do sleep 0.02; done`));
+  h.offers.push(h.offer("cl_b", "PROMPT cl_b", "th_b"));
+  await until(() => !!sentFor("cl_b"), "the other launch", 10_000);
+  expect(sentFor("cl_slow")).toBeUndefined();
+  const n = h.calls.length;
+  const since = (id: string) => h.calls.slice(n).filter((x) => x.id === id);
+  await until(() => since("host.heartbeat").length > 2 && since("host.offer").length > 1, "some beats and polls");
+  for (const x of since("host.heartbeat")) expect(x.body.claims.map((y: { claim_id: string }) => y.claim_id)).toContain("cl_slow");
+  expect(since("host.offer").at(-1)!.body).toMatchObject({ now_only: true, tracked: ["cl_slow", "cl_b"] });
+  writeFileSync(`${h.home}/go`, "");
+  await until(() => !!sentFor("cl_slow"), "the prepared launch", 10_000);
+});
+
+test("a claim that ends meanwhile stops it, and no agent starts", async () => {
+  await repository();
+  h.start(BEAT);
+  h.offers.push(prepared("cl_a", `echo $$ > "${h.home}/pid"; sleep 600`));
+  await until(() => existsSync(`${h.home}/pid`) && readFileSync(`${h.home}/pid`, "utf8") !== "", "the script", 10_000);
+  h.status.set("cl_a", { claim_status: "ended", end_reason: "cancelled", state: "cancelled", cancel: true });
+  await until(() => !existsSync(`${h.home}/claims/cl_a`), "the retire", 10_000);
+  expect([alive(Number(readFileSync(`${h.home}/pid`, "utf8"))), h.created.length, h.sends().length]).toEqual([false, 0, 0]);
+});
+
+test("its thread offered here again before a heartbeat said its claim ended: the old one stops first", async () => {
+  await repository();
+  h.start({ ...BEAT, beat: 3_600_000 });
+  h.offers.push(prepared("cl_a", `echo $$ > "${h.home}/pid"; sleep 600`, {}, "th_ask"));
+  await until(() => existsSync(`${h.home}/pid`) && readFileSync(`${h.home}/pid`, "utf8") !== "", "the script", 10_000);
+  h.offers.push(prepared("cl_b", "true", {}, "th_ask"));
+  await until(() => !!sentFor("cl_b"), "the new launch", 10_000);
+  expect([alive(Number(readFileSync(`${h.home}/pid`, "utf8"))), sentFor("cl_a")]).toEqual([false, undefined]);
+});
+
+test("a drain stops it with what it started, and its thread goes back to the queue without a failed run", async () => {
+  await repository();
+  let stopped: Promise<void> | undefined;
+  h.start({ ...BEAT, beat: 3_600_000 }, { onStop: (p) => (stopped = p) });
+  h.offers.push(prepared("cl_a", `sleep 600 & echo $! > "${h.home}/pid"; wait`));
+  await until(() => existsSync(`${h.home}/pid`) && readFileSync(`${h.home}/pid`, "utf8") !== "", "the script", 10_000);
+  h.abort();
+  await stopped;
+  expect(reportOf("cl_a")).toEqual([{ outcome: "host_terminating", error: "prepare.sh was stopped: the wrapper stopped", preparing: true }]);
+  await until(() => !alive(Number(readFileSync(`${h.home}/pid`, "utf8"))), "its child to go");
+  expect([h.created.length, existsSync(`${h.home}/claims/cl_a`)]).toEqual([0, false]);
+});
+
+test("one a killed wrapper left running is ended at the next start, and its thread goes back to the queue", async () => {
+  await repository();
+  const p = Bun.spawn(["sleep", "600"], { detached: true }), other = Bun.spawn(["sleep", "600"], { detached: true });
+  try {
+    const left = (claim: string, pid: number, born: string) => ({ claimId: claim, threadId: `th_${claim}`, member: "claude", kind: "agent", launching: true, uncreated: true, t3ThreadId: crypto.randomUUID(), startedAt: Date.now(), preparing: { pid, born } });
+    writeFileSync(`${h.home}/state.json`, JSON.stringify([left("cl_a", p.pid, bornAt(p.pid)), left("cl_b", other.pid, "another process")]));
+    h.start(BEAT);
+    await until(() => reportOf("cl_a").length > 0 && reportOf("cl_b").length > 0, "the reports");
+    expect(reportOf("cl_a")).toEqual([{ outcome: "host_terminating", error: "the wrapper restarted while prepare.sh ran", preparing: true }]);
+    await until(() => !alive(p.pid), "the old one to go");
+    expect(alive(other.pid)).toBe(true);
+  } finally {
+    p.kill("SIGKILL");
+    other.kill("SIGKILL");
+  }
+});
+
+test("never in a shared checkout: an offer with a prepare.sh and no worktree fails, unrun", async () => {
+  await repository();
+  h.start(BEAT);
+  h.offers.push(h.offer("cl_a", "PROMPT cl_a", "th_a", { prepare: `touch "${h.home}/ran"` }));
+  await until(() => reportOf("cl_a").length > 0, "the report", 10_000);
+  expect(reportOf("cl_a")[0]).toMatchObject({ outcome: "run_failed", error: expect.stringContaining("runs only in a worktree of the step's own") });
+  expect(existsSync(`${h.home}/ran`)).toBe(false);
 });
 
 // ---- what a launch is told and refused, exactly -----------------

@@ -1,7 +1,7 @@
 // Channel work on a cloud runner (ADR 0028), as the offer, `mue why`, overrides and the loop judge it: which steps never go
 // there, and what one claim may spend.
 import type { Channel, Runner, Snapshot } from "../../domain/config.ts";
-import type { Budget } from "../../domain/runs.ts";
+import { stepEnvironment, type Budget } from "../../domain/runs.ts";
 import type { Sql, Tx } from "../db.ts";
 import { sensitiveLead } from "../leadlane.ts";
 import { threadRun, type RunOverride } from "../override.ts";
@@ -20,8 +20,8 @@ export function stepRefused(r: Runner, ch: Channel, pch: Channel | undefined): s
   if (ch.sensitive || pch?.sensitive) return `nothing of a sensitive channel is sent to a cloud account, so runner ${r.name} does not take it`;
   const secrets = pch?.process.secrets ?? [];
   if (secrets.length) return `the step asks for secrets of Mue's (${secrets.join(", ")}), which are never sent to a cloud account, so runner ${r.name} does not take it`;
-  // Another adapter's environment does not follow a thread here (`effectiveRun`).
-  const env = pch?.run?.adapter === r.adapter ? pch.run.environment : undefined;
+  // Another cloud adapter's environment does not follow a thread here; the step's own does (`effectiveRun`).
+  const env = stepEnvironment(pch?.run) ?? (pch?.run?.adapter === r.adapter ? pch.run.environment : undefined);
   if (env !== undefined && !Object.hasOwn(r.environments, env)) return `runner ${r.name} has no environment ${env}; it has ${Object.keys(r.environments).join(", ") || "none"}`;
   return accessRefused(r, pch?.run?.runtime_mode);
 }

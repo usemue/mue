@@ -87,11 +87,7 @@ describe("markdown links", () => {
   });
 });
 
-const fast = (s: string) => {
-  const t = performance.now();
-  markdown(s);
-  expect(performance.now() - t).toBeLessThan(100);
-};
+const fast = (s: string) => expect(cpuMs(() => markdown(s))).toBeLessThan(100);
 
 const n = 100_000;
 

@@ -2,12 +2,12 @@
 // Both are configuration: each change is one applied draft, on `policies/leads/<name>.md` or `ops/installation.yaml`,
 // and the configuration's own validation stays the rule. Its messages come back without the file's path, so every
 // surface can show them as they are.
-import { parseDocument } from "yaml";
 import { adminActor, planReadable, refuse, type Actor } from "../domain/access.ts";
 import { Problem, conflict, forbidden, invalid, notFound } from "../domain/problem.ts";
 import { activeFor, createDraft, mergeDraft, type Changes, type Expect } from "./config.ts";
 import { workspace } from "./content.ts";
 import type { Snapshot } from "../domain/config.ts";
+import { parseDocument } from "../domain/config-yaml.ts";
 import type { LeadRunSpec } from "../schema/config.ts";
 import type { Ctx } from "./context.ts";
 

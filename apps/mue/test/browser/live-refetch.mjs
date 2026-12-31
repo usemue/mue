@@ -115,6 +115,20 @@ async function main() {
     check("every read asked for what changed", tab.reads(THREAD).length > 0 && tab.reads(THREAD).every((u) => u.searchParams.has("since")), tab.reads(THREAD).length);
     check("every answer was partial", tab.answers.length > 0 && tab.answers.every((a) => a?.partial), tab.answers.map((a) => a?.messages.length));
     await same("the page holds what a full read gives");
+    // A change whose read is held: the lines around the messages stay as they are meanwhile.
+    const lines = () => tab.page.locator(".conversation").evaluate((el) => [el.offsetHeight, ...[...el.children].filter((x) => !x.matches(".msg")).map((x) => x.textContent)]);
+    const thread = (u) => THREAD.test(u.pathname), stood = await lines();
+    let go;
+    const gate = new Promise((r) => (go = r)), reading = tab.page.waitForRequest((r) => thread(new URL(r.url())), { timeout: 10000 });
+    await tab.page.route(thread, async (route) => { await gate; await route.continue(); });
+    await api("PATCH", `/v1/messages/${ids[51]}`, { body: "edited, slowly" });
+    await reading;
+    await sleep(100);
+    const during = await lines();
+    check("reading a change moves nothing", JSON.stringify(during) === JSON.stringify(stood), [stood, during]);
+    go();
+    check("and it shows once it is read", await tab.shows("edited, slowly"));
+    await tab.page.unroute(thread);
 
     row = "V2"; // claim state, a question, the badge, your own answer while other channels are busy
     const badge = async () => Number((await tab.page.locator('a[href="/"] .badge').first().textContent({ timeout: 500 }).catch(() => "0")) || 0);

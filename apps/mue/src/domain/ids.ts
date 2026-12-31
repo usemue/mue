@@ -13,6 +13,8 @@ export type IdPrefix =
   | "xt" | "cn" | "cp" | "cx"
   // A machine asking to run a person's own agent (ADR 0027).
   | "ac"
+  // An account linked at a sign-in provider (ADR 0030), a request to join.
+  | "mi" | "sr"
   // Server-run adapters (ADR 0028): a runner's key, a lead thread's vendor session.
   | "rk" | "rs"
   // Live preview (ADR 0022).
@@ -36,6 +38,12 @@ export function newId(prefix: IdPrefix, now = Date.now()): string {
 export function randomToken(bytes = 32): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("base64url");
 }
+
+/** No letters or digits that look alike. */
+const READABLE = "ACDEFGHJKLMNPQRTUVWXY34679";
+
+/** A random code of `n` characters for a person to read, compare or type. */
+export const readableCode = (n: number): string => [...crypto.getRandomValues(new Uint32Array(n))].map((x) => READABLE[x % READABLE.length]).join("");
 
 export function sha256(data: string | Uint8Array): string {
   return new Bun.CryptoHasher("sha256").update(data).digest("hex");

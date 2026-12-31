@@ -187,24 +187,12 @@ changes neither, and a conversation continues across it.
 
 **Rolling back.** An older server refuses the key as an excess property, in the active revision and in every revision
 a thread is pinned to; it does not start. Merging a reverse draft is not enough, because threads posted meanwhile stay
-pinned to the revision that has the key. `mue-server admin drop-run-adapters`, from the newer server, takes
-`adapter: t3code`, and `options`, out of every stored revision in place, in one transaction. This is the one place that rewrites stored
-revisions. It is safe because a revision reads the same with and without the key. It keeps revision IDs, so pins stay.
-Open drafts are not changed: one that names adapters is closed and made again. The steps are in [Run adapters](../agents.md#run-adapters).
+pinned to the revision that has the key. So a release that adds a key brings a `mue-server admin drop-…` command that
+takes the key out of every stored revision in place, in one transaction. Nothing else rewrites stored revisions. It keeps
+revision IDs, so pins stay. Open drafts are not changed: one that names the key is closed and made again.
 
-A run's options, which every server before them refuses, come out with `mue-server admin drop-run-options`;
-`drop-run-adapters`, `drop-reroutes` and `drop-run-overrides` take them out too. An override or a reroute may keep its own:
-that server does not read them. They mean something, so an upgrade after it needs them merged again. It is also from before
-work on cloud runners, so where `work:` or `environment:` was used, `drop-runners --work` goes with it (ADR 0028).
-
-Run overrides have the same problem twice over: the older server refuses `overflow`, `run_override` and a template's
-`run`, and it would start an overridden thread with its channel's provider under the override's key. `mue-server admin
-drop-run-overrides` ends every override, on claimed and finished threads too since that server could start them again, and takes those keys out of every stored revision ([Run overrides](../agents.md#run-overrides)). Unlike the
-adapter's name, those keys mean something, so an upgrade after it needs them merged again.
-
-Reroutes have it as well: the older server refuses `ops.reroute`, and would start a rerouted thread with its channel's
-provider under the reroute's key. `mue-server admin drop-reroutes` lifts them all, writes every thread's run key as
-configured, and takes the key out of every stored revision; `drop-run-overrides` does the same first.
+Going back is supported [one release at a time](../self-hosting.md#upgrade), so such a command, and its test, goes once
+the release after it is out. Those for `adapter`, run options, run overrides and reroutes went after 0.1.1.
 
 ## Consequences
 

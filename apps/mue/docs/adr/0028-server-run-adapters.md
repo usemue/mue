@@ -230,24 +230,8 @@ budget stopped, says what it spent.
 
 ## Going back
 
-An older server refuses `ops/runners.yaml` and `adapter: factory`, would take a runner's row for a wrapper and a pass for a
-claim's token. `mue-server admin drop-runners`, from the newer server, ends all of it and rewrites every stored revision: a
-Factory run becomes one of a T3 provider `factory`, which nobody offers, so what ran there waits. It refuses while a
-`project.yaml` names a Factory run, and names the computers it could not delete. See [Cloud runners](../agents.md#cloud-runners).
-
-A server with runners and without budgets refuses only `max_budget` and `budget`. `drop-runners --budgets` takes those out of
-every stored revision and stops each runner, since that server would run them without a limit: a person starts them again. What they
-spend there is not counted when the newer server comes back.
-
-A server with budgets and without hosted assistants: `drop-hosted-assistants` (ADR 0027). Every command above takes those out too.
-
-A server that runs leads there and no work refuses `work:` and `run.environment`, and would leave a work claim held for ever.
-`drop-runners --work` ends those claims, their threads back in the queue, and takes both keys out of every stored revision. The
-others above do that too. A server from before run options (ADR 0023) is one of those: it needs `drop-run-options` as well.
-
-A server whose only cloud adapter is Factory refuses `adapter: devin`. `drop-runners --devin` ends what runs there, stops its sessions, and takes
-its runners out of every stored revision; a Devin run becomes one of Factory's of a model `devin`, which nobody offers, so what ran there waits. Factory's budgets
-and environments, which a shared base may hold, stay. The others above do that too.
+Every release since 0.1.1 has runners, budgets, work and Devin, and going back is supported [one release at a time](../self-hosting.md#upgrade),
+so the commands that took them out are gone. `drop-step-environments` leaves a cloud run's `environment` as it is (ADR 0029).
 
 The migration only adds, but for `hosts_one_permanent`, which now leaves runners' rows out.
 

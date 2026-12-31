@@ -1,6 +1,6 @@
 // Email's configuration (ADR 0019, 0021): ops/email.yaml, the routing table ops/email/<domain>.yaml (installation admins
-// only), the legacy per-channel ops.email that stored revisions still hold, the move between them, the send grant
-// (nobody by default, admins only in a restricted channel), and migration 0047 on a seeded database.
+// only), the legacy per-channel ops.email that stored revisions still hold, the move between them, and the send
+// grant (nobody by default, admins only in a restricted channel).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { moveChannel } from "../src/domain/channel-move.ts";
 import { compile, contentHash, type Files } from "../src/domain/config.ts";
@@ -258,17 +258,6 @@ describe("the send grant", () => {
     expect(ch.grants.send).toEqual(["member:ada"]);
     expect(snap.email!.routes.exact.get("sales")!.channel).toBe(ch.id);
     expect(snap.channels.get(snap.byPath.get("routines/scout")!)!.ops.runs_on).toBeUndefined();
-  });
-});
-
-describe("migration 0047", () => {
-  test("the five tables exist (and 0048's contact book, with 0059's tags, 0061's notes and 0064's proposals), external is a message kind, a file may have no uploader", async () => {
-    const tables = await env.sql<{ table_name: string }[]>`select table_name from information_schema.tables where table_name like 'email\\_%' order by 1`;
-    expect(tables.map((t) => t.table_name)).toEqual(["email_contact_notes", "email_contact_proposals", "email_contact_tags", "email_contacts", "email_events", "email_inbound", "email_messages", "email_outbound", "email_suppressions"]);
-    const [c] = await env.sql<{ def: string }[]>`select pg_get_constraintdef(oid) def from pg_constraint where conname = 'messages_kind_check'`;
-    expect(c!.def).toContain("external");
-    const [n] = await env.sql<{ is_nullable: string }[]>`select is_nullable from information_schema.columns where table_name = 'files' and column_name = 'uploader_id'`;
-    expect(n!.is_nullable).toBe("YES");
   });
 });
 

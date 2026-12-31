@@ -3,6 +3,8 @@ import { createEffect, createMemo, createResource, createSignal, For, on, onClea
 import { ago, agoText, api, ApiError, changes, problemText } from "../api.ts";
 import { me } from "../store.ts";
 import { PasskeySettings } from "../passkeys.tsx";
+import { accountUse, SignInAccounts, type SignInAccount } from "../sign-in.tsx";
+import { SignupRequests } from "../signups.tsx";
 import { protectDraft } from "../unsaved.ts";
 import { Icon } from "../icons.tsx";
 import { ActionMenu, Avatar, DiskFree, Empty, ThreadRow, type ThreadSummary } from "./common.tsx";
@@ -11,6 +13,7 @@ import { ConfigTree, DiffStat, FileDiff, FileGlyph } from "./config-explorer.tsx
 import { ancestors, fileTree } from "../config-tree.ts";
 import { validConfigPath } from "../../domain/config.ts";
 import { diskFree } from "../../domain/disk.ts";
+import { environmentsText } from "../../domain/environment-advert.ts";
 import { diffLines, diffStats } from "../line-diff.ts";
 import { tarball } from "../tar.ts";
 import { mayDefineSecrets, SecretPanel, type SecretRow } from "./secrets.tsx";
@@ -19,7 +22,8 @@ import { LinkedAccounts, useAllLinks } from "./link.tsx";
 import { withItem } from "../swarm-board.ts";
 
 /** A revision Mue made itself (ADR 0027): under which rule, and who asked. */
-const revisionRule = (r: { rule: string; requested_by: string | null }) => `${r.rule === "people.own_agent" ? "Mue made an own agent" : `Mue, ${r.rule}`}${r.requested_by ? ` for @${r.requested_by}` : ""}`;
+const revisionRule = (r: { rule: string; requested_by: string | null }) => r.rule === "people.sso_join" ? `@${r.requested_by} joined with their company's sign-in`
+  : `${r.rule === "people.own_agent" ? "Mue made an own agent" : `Mue, ${r.rule}`}${r.requested_by ? ` for @${r.requested_by}` : ""}`;
 
 function sessionLabel(device: string | null, kind: string): string {
   if (kind !== "browser") return device || "Command line";
@@ -609,6 +613,13 @@ export function SettingsPage() {
   const [data, { refetch }] = createResource(() => api("members"));
   const [sp, setSp] = useSearchParams();
   const chartView = () => sp["view"] === "chart";
+  // What a new wrapper of each worker class would find to do (ADR 0014), read again with the members. Without it the page shows the rest.
+  const [demand] = createResource(() => (data()?.members.some((m: any) => m.fleet) ? data() : null), () => api("fleet.demand").catch(() => null));
+  const demandOf = (handle: string): string | undefined => {
+    const k = demand()?.classes.find((x: any) => x.handle === handle);
+    return k && [`Ready for a new wrapper: ${k.demand.map((d: any) => `${d.ready} with ${d.environment ? `environment ${d.environment}` : "no environment"}`).join(", ") || "nothing"}`,
+      ...k.holds.map((h: any) => `${h.provider} counted ${Date.parse(h.until) > Date.now() ? `again from ${new Date(h.until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "one run at a time"}`)].join(" · ");
+  };
   const [mySessions, { refetch: refetchSessions }] = createResource(() => api("sessions.list"));
   const [handle, setHandle] = createSignal("");
   const [name, setName] = createSignal("");
@@ -639,7 +650,7 @@ export function SettingsPage() {
     try {
       const r = await api("people.invite", {}, { handle: handle(), name: name(), kind: kind() });
       setClassToken(null);
-      setLink(r.cli ? "" : r.url);
+      setLink(r.cli ? "" : linkText(r));
       setCliSetup(r.cli ? { ...r.cli, handle: r.handle, ...(r.host ? { host: r.host } : {}) } : null);
       setInvitedHandle(r.cli ? "" : r.handle);
       setHandle("");
@@ -650,7 +661,7 @@ export function SettingsPage() {
     } finally { setBusy(false); }
   };
   const remove = async (h: string) => {
-    if (!confirm(`Remove @${h} for good? Their file and grants go in one configuration change; their history stays.`)) return;
+    if (!confirm(`Remove @${h} for good? Their file and grants go in one configuration change; their history stays. Unused invites and tickets they sent, class tokens made by or for them and their chat links stop working.`)) return;
     try {
       await api("people.remove", { handle: h });
       void refetch();
@@ -659,7 +670,7 @@ export function SettingsPage() {
     }
   };
   const suspend = async (h: string, undo: boolean) => {
-    if (!undo && !confirm(`Suspend @${h}? Their sessions end now.`)) return;
+    if (!undo && !confirm(`Suspend @${h}? Their sessions end now. Unused invites and tickets they sent, class tokens made by or for them and their chat links stop working for good, even after a restore.`)) return;
     try {
       await api("people.suspend", { handle: h }, { undo });
       void refetch();
@@ -668,6 +679,8 @@ export function SettingsPage() {
     }
   };
   const [link, setLink] = createSignal("");
+  // A login link, and its form for each sign-in provider (ADR 0030): one ticket, so whichever is opened first is the one that works.
+  const linkText = (r: any): string => [r.url, ...(r.sign_in ?? []).map((x: any) => `\nOr, to sign in with ${x.title} from then on:\n${x.url}`)].filter(Boolean).join("\n");
   const [err, setErr] = createSignal("");
   // A worker class's new token (ADR 0014): reusable, so it is shown once here, apart from single-use tickets.
   const [classToken, setClassToken] = createSignal<{ handle: string; token: string; replaced: boolean; max: number; offline_after: string } | null>(null);
@@ -695,7 +708,11 @@ export function SettingsPage() {
     if (!confirm(live ? `Revoke @${h}'s class token and end every live wrapper now? Their claims go back to the queue.` : `Revoke @${h}'s class token? It stops enrolling new wrappers now; running wrappers keep working.`)) return;
     void fleetAct(() => api("fleet.revoke", { handle: h }, { live }));
   };
-  const heldOf = (m: any): { wr: any; hold: any }[] => (m.wrappers ?? []).flatMap((wr: any) => wr.holds.map((hold: any) => ({ wr, hold })));
+  // A worker class's ephemeral wrappers share their holds, there with none live too: `class` names them, as in the CLI.
+  const heldOf = (m: any): { wr: any; hold: any }[] => [
+    ...(m.class_holds ?? []).map((hold: any) => ({ wr: { id: "class", name: "every ephemeral wrapper", clear_holds: m.clear_holds }, hold })),
+    ...(m.wrappers ?? []).flatMap((wr: any) => wr.holds.map((hold: any) => ({ wr, hold }))),
+  ];
   const kick = (h: string, wr: any) => {
     if (!confirm(`End @${h}'s wrapper ${wr.name ?? wr.id} now? Its session ends and its claims go back to the queue.`)) return;
     void fleetAct(() => api("fleet.kick", { id: wr.id }));
@@ -718,7 +735,7 @@ export function SettingsPage() {
       setCliSetup(purpose === "cli-login" ? { ...r, handle } : null);
       setInvitedHandle("");
       // A host ticket enrols @handle's wrapper (ADR 0002); its own MUE_HOST_HOME lets several share a machine.
-      setLink(purpose === "cli-login" ? "" : purpose === "host" ? `${r.command}\n${r.run}` : r.url ?? `${purpose} ticket for ${handle}: ${r.ticket}`);
+      setLink(purpose === "cli-login" ? "" : purpose === "host" ? `${r.command}\n${r.run}` : r.url ? linkText(r) : `${purpose} ticket for ${handle}: ${r.ticket}`);
     } catch (e) {
       setErr(problemText(e));
     } finally { setBusy(false); }
@@ -813,7 +830,7 @@ export function SettingsPage() {
   };
   const focusSection = (id: string) => requestAnimationFrame(() => { const target = document.getElementById(id); target?.scrollIntoView({ block: "start" }); target?.focus({ preventScroll: true }); });
   const sessionRow = (s: any) => (
-    <div class="row"><span class={`chip ${s.current ? "st-ready" : ""}`}>{s.current ? "Current session" : s.kind === "browser" ? "Browser" : s.kind}</span><span class="row-title"><span class="strong" title={s.device ?? ""}>{sessionLabel(s.device, s.kind)}</span><span class="session-detail muted small">Signed in {new Date(s.created_at).toLocaleString()}</span></span><span class="muted small">Active {ago(s.last_seen_at ?? s.created_at)}</span>
+    <div class="row"><span class={`chip ${s.current ? "st-ready" : ""}`}>{s.current ? "Current session" : s.kind === "browser" ? "Browser" : s.kind}</span><span class="row-title"><span class="strong" title={s.device ?? ""}>{sessionLabel(s.device, s.kind)}</span><span class="session-detail muted small">Signed in {new Date(s.created_at).toLocaleString()}<Show when={s.reauth_at}> · ends {new Date(s.reauth_at).toLocaleString()}</Show></span></span><span class="muted small">Active {ago(s.last_seen_at ?? s.created_at)}</span>
       <Show when={s.current} fallback={<button class="btn ghost small" aria-label={`Revoke ${sessionLabel(s.device, s.kind)} session from ${new Date(s.created_at).toLocaleString()}`} onClick={async () => {
         if (!confirm(`Sign out ${sessionLabel(s.device, s.kind)}? This session will end immediately.`)) return;
         try { await api("sessions.revoke", { id: s.id }); void refetchSessions(); } catch (e) { setErr(problemText(e)); }
@@ -846,6 +863,7 @@ export function SettingsPage() {
       </Show>
       <Show when={err()}><div class="error" role="alert">{err()}</div></Show>
       <For each={warnings()}>{(w) => <div class="error" role="alert">{w}</div>}</For>
+      <Show when={admin()}><SignupRequests teams={data()?.teams ?? []} onJoined={() => void refetch()} /></Show>
       <div class="members-head"><h2 id="settings-members" class="section-heading settings-section" tabIndex={-1}>Members</h2>
         <div class="config-browser-sections" role="group" aria-label="Show members as">
           <button class="btn ghost small" aria-pressed={!chartView()} onClick={() => setSp({ view: undefined })}>List</button>
@@ -862,8 +880,8 @@ export function SettingsPage() {
               <div class="member-details">
                 {/* The avatar says person or agent; role and teams are plain facts. Only a problem gets a chip. */}
                 <div class="member-name"><span class="strong">{m.name || m.handle}</span><span class="muted small">@{m.handle} · {m.role}<Show when={m.manager}> · reports to @{m.manager}</Show></span><Show when={m.kind === "agent"}><span class="role-tag">Agent</span></Show></div>
-                <div class="member-meta muted small"><Show when={m.teams.length}><span>{m.teams.map((team: string) => `#${team}`).join(" · ")}</span></Show><Show when={m.disabled}><span class="chip st-failed">Disabled</span></Show><Show when={m.kind === "agent" && !m.fleet}><span class={`chip wrapper-chip ${m.wrapper?.last_seen_at ? "st-claimed" : "st-waiting"}`}><Icon name={m.wrapper?.last_seen_at ? "active" : "alert"} />{m.wrapper?.last_seen_at ? `Wrapper active ${ago(m.wrapper.last_seen_at)}` : "No wrapper enrolled"}</span></Show><Show when={m.kind === "agent" && !m.fleet && (m.wrappers ?? []).length <= 1 && diskFree(m.wrapper)}>{(f) => <DiskFree f={f()} />}</Show>
-                  <Show when={m.fleet}><span class={`chip wrapper-chip ${m.fleet.live ? "st-claimed" : "st-waiting"}`}><Icon name={m.fleet.live ? "active" : "alert"} />{`Worker class · ${m.fleet.live} of ${m.fleet.max} wrappers live`}</span><Show when={m.fleet.manage && !m.fleet.token}><span class="chip st-waiting">No class token</span></Show><Show when={m.fleet.token}><span>Class token issued {ago(m.fleet.token.created_at)}{m.fleet.token.last_used_at ? `, used ${ago(m.fleet.token.last_used_at)}` : ", not used yet"}</span></Show></Show></div>
+                <div class="member-meta muted small"><Show when={m.teams.length}><span>{m.teams.map((team: string) => `#${team}`).join(" · ")}</span></Show><Show when={m.disabled}><span class="chip st-failed">Disabled</span></Show><Show when={m.kind === "agent" && !m.fleet}><span class={`chip wrapper-chip ${m.wrapper?.last_seen_at ? "st-claimed" : "st-waiting"}`}><Icon name={m.wrapper?.last_seen_at ? "active" : "alert"} />{m.wrapper?.last_seen_at ? `Wrapper active ${ago(m.wrapper.last_seen_at)}` : "No wrapper enrolled"}</span></Show><Show when={m.kind === "agent" && !m.fleet && (m.wrappers ?? []).length <= 1 && diskFree(m.wrapper)}>{(f) => <DiskFree f={f()} />}</Show><Show when={m.kind === "agent" && !m.fleet && m.wrappers?.length === 1 && m.wrappers[0].environments.length}><span>Environments: {environmentsText(m.wrappers[0].environments)}</span></Show>
+                  <Show when={m.fleet}><span class={`chip wrapper-chip ${m.fleet.live ? "st-claimed" : "st-waiting"}`}><Icon name={m.fleet.live ? "active" : "alert"} />{`Worker class · ${m.fleet.live} of ${m.fleet.max} wrappers live`}</span><Show when={m.fleet.manage && !m.fleet.token}><span class="chip st-waiting">No class token</span></Show><Show when={m.fleet.token}><span>Class token issued {ago(m.fleet.token.created_at)}{m.fleet.token.last_used_at ? `, used ${ago(m.fleet.token.last_used_at)}` : ", not used yet"}</span></Show><Show when={demandOf(m.handle)}>{(text) => <span>{text()}</span>}</Show></Show></div>
                 {/* Each live wrapper of a worker class (ADR 0014), or of any agent with more than one or with an ephemeral one
                     (a class whose fleet: was taken off keeps its live wrappers until they end). */}
                 <Show when={allLinks.byMember().get(m.handle)}>{(ls) => (
@@ -872,16 +890,16 @@ export function SettingsPage() {
                 <Show when={m.kind === "agent" && (m.fleet || (m.wrappers ?? []).length > 1 || (m.wrappers ?? []).some((wr: any) => wr.ephemeral)) && (m.wrappers ?? []).length}>
                   <ul class="wrapper-list small" aria-label={`@${m.handle}'s wrappers`}>
                     <For each={m.wrappers}>{(wr: any) => (
-                      <li><span class="strong">{wr.name ?? wr.id}</span>{wr.ephemeral ? <span class="role-tag">Ephemeral</span> : <span class="role-tag">Permanent</span>}<span class="muted">{wr.last_seen_at ? `Active ${ago(wr.last_seen_at)}` : "Not heard from yet"}{` · ${wr.claims} ${wr.claims === 1 ? "claim" : "claims"}`}{wr.draining ? " · Draining" : ""}</span><Show when={diskFree(wr)}>{(f) => <DiskFree f={f()} />}</Show>
+                      <li><span class="strong">{wr.name ?? wr.id}</span>{wr.ephemeral ? <span class="role-tag">Ephemeral</span> : <span class="role-tag">Permanent</span>}<span class="muted">{wr.last_seen_at ? `Active ${ago(wr.last_seen_at)}` : "Not heard from yet"}{` · ${wr.claims} ${wr.claims === 1 ? "claim" : "claims"}`}{wr.draining ? " · Draining" : ""}{wr.environments.length ? ` · Environments: ${environmentsText(wr.environments)}` : ""}</span><Show when={diskFree(wr)}>{(f) => <DiskFree f={f()} />}</Show>
                         <Show when={wr.kick}><button class="btn ghost small" disabled={busy()} aria-label={`End wrapper ${wr.name ?? wr.id}`} onClick={() => kick(m.handle, wr)}>End</button></Show></li>
                     )}</For>
                   </ul>
                 </Show>
-                {/* A provider its wrapper takes no runs on for now: a usage limit, or a failed sign-in. */}
+                {/* A provider its wrapper, or its class's, takes no runs on for now: a usage limit, or a failed sign-in. */}
                 <Show when={heldOf(m).length}>
                   <ul class="wrapper-list small" aria-label={`@${m.handle}'s provider holds`}>
                     <For each={heldOf(m)}>{({ wr, hold }) => (
-                      <li><span class="chip wrapper-chip st-waiting"><Icon name="alert" />{hold.provider} held</span><span class="muted">{hold.reason === "auth" ? "Could not sign in" : "Usage limit"}{hold.probing ? " · trying one run at a time" : ` · until ${new Date(hold.until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`}{m.wrappers.length > 1 ? ` · ${wr.name ?? wr.id}` : ""}</span>
+                      <li><span class="chip wrapper-chip st-waiting"><Icon name="alert" />{hold.provider} held</span><span class="muted">{hold.reason === "auth" ? "Could not sign in" : "Usage limit"}{hold.probing ? " · trying one run at a time" : ` · until ${new Date(hold.until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`}{wr.id === "class" || m.wrappers.length > 1 ? ` · ${wr.name ?? wr.id}` : ""}</span>
                         <Show when={wr.clear_holds}><button class="btn ghost small" disabled={busy()} aria-label={`Clear @${m.handle}'s ${hold.provider} hold`} onClick={() => clearHold(m.handle, wr.id, hold.provider)}>Clear hold</button></Show></li>
                     )}</For>
                   </ul>
@@ -900,7 +918,7 @@ export function SettingsPage() {
                   <Show when={m.fleet.live}><button class="link danger" disabled={busy()} onClick={() => revokeToken(m.handle, true)}>Revoke token and end live wrappers</button></Show>
                 </Show>
                 <Show when={me()?.can?.audit_others || m.handle === me()?.member.handle}><button class="link" onClick={() => setAuditOf(m.handle)}>History</button></Show>
-                <Show when={admin() && m.kind === "human" && m.handle !== me()?.member.handle && (owner() || m.role !== "owner")}><button class="link" onClick={() => setPasskeysOf(m.handle)}>Passkeys</button></Show>
+                <Show when={admin() && m.kind === "human" && m.handle !== me()?.member.handle && (owner() || m.role !== "owner")}><button class="link" onClick={() => setPasskeysOf(m.handle)}>Sign-in</button></Show>
                 <Show when={admin()}><button class="link" disabled={busy()} onClick={() => setManager(m.handle)}>Set manager</button></Show>
                 <Show when={admin() && (owner() || m.role !== "owner")}>
                   <For each={(["member", "admin", "owner"] as const).filter((r) => r !== m.role && (r !== "owner" || owner()))}>{(r) => (
@@ -971,6 +989,7 @@ export function SettingsPage() {
         <p class="muted small">People outside Mue that channels email are in <A href="/rolodex">Rolodex</A>, with their tags and a summary.</p>
       </section>
       <section id="settings-security" class="settings-section" tabIndex={-1} aria-label="Passkeys"><PasskeySettings /></section>
+      <SignInAccounts />
       <OwnAgentLink />
       <LinkedAccounts />
       <h2 id="settings-sessions" class="section-heading settings-section" tabIndex={-1}>Your sessions</h2>
@@ -1025,10 +1044,15 @@ function AuditDialog(props: { handle: string; onClose: () => void }) {
   );
 }
 
-/** Another member's passkeys, for an admin (an owner's for an owner): each with Remove. Suspending them removes all. */
+/** How another member signs in, for an admin (an owner's for an owner): their accounts, each with Unlink, and passkeys, each with Remove. Suspending them removes all. */
 function MemberPasskeysDialog(props: { handle: string; onClose: () => void }) {
   let dialog!: HTMLDialogElement;
   const [list, { refetch }] = createResource(() => props.handle || null, (member) => api<any[]>("passkeys.list", {}, undefined, { member }));
+  const [accounts, { refetch: refetchAccounts }] = createResource(() => props.handle || null, (member) => api<SignInAccount[]>("identities.list", {}, undefined, { member }));
+  const unlink = async (a: SignInAccount) => {
+    if (!confirm(`Unlink @${props.handle}'s ${a.email ?? a.title}? The browsers and terminals signed in with it are signed out. While its address is on their member file, they can link it again.`)) return;
+    try { await api("identities.unlink", { id: a.id }); void refetchAccounts(); } catch (e) { setErr(problemText(e)); }
+  };
   const [err, setErr] = createSignal("");
   createEffect(on(() => props.handle, (h) => {
     setErr("");
@@ -1042,9 +1066,17 @@ function MemberPasskeysDialog(props: { handle: string; onClose: () => void }) {
   return (
     <dialog ref={dialog} class="wf-dialog" aria-labelledby="member-passkeys-title" onClose={props.onClose}>
       <div class="wf-dialog-head">
-        <h2 id="member-passkeys-title">Passkeys of @{props.handle}</h2>
+        <h2 id="member-passkeys-title">How @{props.handle} signs in</h2>
         <button type="button" class="btn ghost icon-btn" aria-label="Close" onClick={() => dialog.close()}><Icon name="close" /></button>
       </div>
+      <Show when={props.handle}><Show when={!accounts.error} fallback={<p class="error" role="alert">{problemText(accounts.error)}</p>}>
+        <Show when={!accounts.loading && accounts()?.length}><div class="list" aria-label={`@${props.handle}'s sign-in accounts`}><For each={accounts()}>{(a) => (
+          <div class="row">
+            <span class="row-title"><span class="strong">{a.email ?? "(no address)"}</span><span class="muted small session-detail">{accountUse(a)}</span></span>
+            <button class="btn ghost small" aria-label={`Unlink ${a.email ?? a.title} of @${props.handle}`} onClick={() => void unlink(a)}>Unlink</button>
+          </div>
+        )}</For></div></Show>
+      </Show></Show>
       <Show when={props.handle}><Show when={!list.error} fallback={<p class="error" role="alert">{problemText(list.error)}</p>}>
         <Show when={!list.loading && list()} fallback={<p class="muted small" role="status">Loading…</p>}>{(ps) => (
           <Show when={ps().length} fallback={<p class="muted small" role="status">@{props.handle} has no passkeys.</p>}>
@@ -1058,7 +1090,7 @@ function MemberPasskeysDialog(props: { handle: string; onClose: () => void }) {
         )}</Show>
       </Show></Show>
       <Show when={err()}><p class="error" role="alert">{err()}</p></Show>
-      <p class="muted small">Suspending @{props.handle} removes all their passkeys. CLI: <code>mue passkeys --member {props.handle}</code></p>
+      <p class="muted small">Suspending @{props.handle} removes all of them. CLI: <code>mue identities --member {props.handle}</code>, <code>mue passkeys --member {props.handle}</code></p>
     </dialog>
   );
 }

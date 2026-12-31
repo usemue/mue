@@ -23,7 +23,7 @@ the split can come back on the machine side only, where nothing about authority 
   session names its wrapper (`sessions.host_id`).
 - **Per wrapper:**
   - `host.hello` and `host.bye` touch only their own row;
-  - `offer` reads that wrapper's advert, drain and holds, and counts its capacity as its own live claims; a
+  - `offer` reads that wrapper's advert and drain, and its class's provider holds (below), and counts its capacity as its own live claims; a
     channel's `ops.hard_concurrency` caps that wrapper too, *now* runs included, counting the ended runs it still
     winds down;
   - resume affinity pins a thread to the wrapper that ran it;
@@ -32,7 +32,9 @@ the split can come back on the machine side only, where nothing about authority 
   exactly the class's rights, and loses them with it.
 - **Class token.** `mue fleet rotate <agent>` (`fleet.rotate`) mints a reusable token. It is shown once, and only its
   hash is kept (`fleet_tokens`). It replaces the live one at once: there is no grace period. `mue fleet revoke <agent>`
-  (`fleet.revoke`) revokes it. With `--live`, it also prunes every live ephemeral wrapper of the class.
+  (`fleet.revoke`) revokes it. With `--live`, it also prunes every live ephemeral wrapper of the class. Suspending or
+  removing the member who made it revokes it too, and leaves the wrappers as a rotation does. Suspending or removing the
+  class itself also revokes it, and prunes its ephemeral wrappers. A restore does not bring it back: rotate for a new one.
   `mue fleet kick <wrapper>` (`fleet.kick`) prunes one. All three are open to installation admins and to anyone above
   the class in People (ADR 0004, 0005), a lead session included, and never to a claim: one predicate,
   `mayManageClass`, which the verbs and the People view both use. Token management also needs `fleet:`; a kick does
@@ -84,7 +86,7 @@ the split can come back on the machine side only, where nothing about authority 
     counts as an unfinished run (ADR 0010): after three in a row the thread is held for a person, so a run that takes
     its own container down is not relaunched forever. A permanent wrapper's `host_terminating` report stays a host
     shutdown, which breaks that count;
-  - it clears resume affinity pointing at the wrapper and drops its provider holds. Nothing gives them back: an answer,
+  - it clears resume affinity pointing at the wrapper. Its class's provider holds stay (below). Nothing gives the affinity back: an answer,
     a resuming reply or an elapsed wait gives no affinity to a pruned last wrapper (the thread is free for any other at
     once), and a late `limit_hold` report from one records no hold or affinity. A person's `ready` or `retry` clears
     resume affinity on any wrapper, pruned or not;
@@ -103,6 +105,38 @@ the split can come back on the machine side only, where nothing about authority 
 
   A permanent wrapper is never pruned. Its `terminate` only drains.
 
+- **A wrapper may stay for less than its session.** `mue host run --once` takes one claim, and `--idle-timeout` ends a wrapper with nothing
+  to do for that long. Both end as a recycle does: no new offers, everything owed delivered, `host.bye terminate`, exit 0. So a machine per claim
+  needs no protocol of its own, on any backend.
+  - *No offer is lost:* idleness is judged between two polls, and an offer whose answer never arrived goes back to the queue with the goodbye.
+  - *An offer it cannot launch is reported* as `run_failed`, with either option. A wrapper that stays lets it lapse, and lapses are counted; one that leaves first
+    would put the thread back uncounted, and start a machine after another. An offer refused because its thread's last run here still winds
+    down did not fail: it lapses, or goes back with the goodbye.
+  - *A permanent wrapper refuses both.* It keeps conversations for their answers.
+- **Mue says how many machines are worth starting, and starts none.** `fleet.demand` (`mue fleet demand`, the People page) gives each class's live and busy
+  wrappers and the ready threads a new one would be offered, by environment (ADR 0029). A launcher outside reads it, so no cloud's SDK or credential
+  is in the server.
+  - *It is offer()'s own selection* (`offerScope`, `offerCandidates`, `offerSkip`), asked for a wrapper with no advert, up to each channel's free
+    slots. A second rule would drift from the first.
+  - *Without an advert* the server cannot know the providers and workspaces of a machine that does not exist, so it counts them all and names them
+    (`needs`). The last wrapper's advert was the alternative. But a class that never ran has none, and after an image gained a provider the old one
+    would say no demand for ever.
+  - *Its holds are the class's* (next point), so a provider that is held counts nothing, and one that is probing counts one run.
+  - *No new right.* Any member reads it, for threads in channels they can read, as `mue queue --member`. A launcher is an ordinary member with
+    `read` on the class's channels.
+
+- **A provider hold is the class's, not one machine's.** A class's ephemeral wrappers start from one image with one set of keys, so a usage limit or
+  a failed sign-in (`limit_hold`, `auth_hold`) that one meets, the next would meet too. `provider_holds.host_id` names the holder (`holderOf`): a
+  permanent wrapper by its ID, and all of a class's ephemeral ones as `class:<member ID>`. Everything that reads, renews, lifts or clears a hold asks
+  for the holder: the offer, `fleet.demand`, `mue why`, a stale claim's revival, the growing wait after repeated limits, and `hold-clear`.
+  - *It outlives its machines*, however they end, and so does its sign-in notice. A run that gets through, or a person, lifts it. When the class is
+    suspended, removed or no longer one, and has no live wrapper, the sweeper drops it.
+  - *One run probes for the whole class.* Its wrappers take turns on the hold's row when they ask for work, so two never probe together.
+  - *A permanent wrapper of the same agent keeps its own holds*: it may be signed in to another account.
+  - `members` gives them as `class_holds`, there with no wrapper live too. `hold-clear --wrapper class` names them, and so does the ID of any
+    ephemeral wrapper of the class, a gone one's included.
+  - *Containers that each have their own login* are held together too. Give each account a class of its own.
+
 ## Consequences
 
 - A leaked class token gives at most `max` wrappers with the class's own rights, for at most a week each. Rotating it
@@ -110,7 +144,7 @@ the split can come back on the machine side only, where nothing about authority 
 - A host kill switch (`--scope host`) covers every wrapper of the agent. There is no scope for one wrapper yet: kick it.
 - Not built yet:
   - `mue why` per wrapper (it judges the agent's most able wrapper);
-  - provider holds per account rather than per wrapper (each container with its own login is the case they fit);
+  - provider holds per account (a class whose containers each have their own login is the case they fit);
   - purging old pruned rows;
   - attestation.
 - An ephemeral wrapper never upgrades itself in place: a new version is a new image.

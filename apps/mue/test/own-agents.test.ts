@@ -6,14 +6,14 @@ import { can, holds, leadAssignment, ledProject, matches, mayReroute, type Actor
 import { compile } from "../src/domain/config.ts";
 import type { Problem } from "../src/domain/problem.ts";
 import { agentSession, authenticate, createSession, redeem } from "../src/server/auth.ts";
-import { active, createDraft, mergeDraft, snapshotFor } from "../src/server/config.ts";
+import { active, createDraft, mergeDraft } from "../src/server/config.ts";
 import { ConnectorCore, inbound, newDmConversation, type InboundMessage, type OutboxItem } from "../src/server/connectors.ts";
 import * as content from "../src/server/content.ts";
 import { buildApp } from "../src/server/http.ts";
 import { actInWake } from "../src/server/leadlane.ts";
 import { leadFeeds } from "../src/server/leadfeed.ts";
 import { why as whyThread } from "../src/server/ops.ts";
-import { dropOwnAgents, ensureOwnAgent, myAgent, noticeOfflineOwnAgents, setMyAgentRun, setUpMyAgent } from "../src/server/own-agents.ts";
+import { ensureOwnAgent, myAgent, noticeOfflineOwnAgents, setMyAgentRun, setUpMyAgent } from "../src/server/own-agents.ts";
 import * as people from "../src/server/people.ts";
 import { liftReroute, rerouteOptions, setReroute } from "../src/server/reroute.ts";
 import { liveClaim } from "../src/server/secrets.ts";
@@ -840,20 +840,5 @@ describe("it goes with its person", () => {
     expect(env.snap.members.has(agent)).toBe(false);
     expect(env.snap.files[bots]).not.toContain("cal-agent");
     expect((await env.sql`select 1 from members where id = ${agent} and disabled_at is not null`)).toHaveLength(1);
-  });
-});
-
-describe("going back to a server from before", () => {
-  test("drop-own-agents suspends each one and takes both keys out of every stored revision", async () => {
-    const agents = [...env.snap.members.values()].filter((m) => m.own_agent_of);
-    const r = await dropOwnAgents(env.ctx);
-    expect(r.agents).toBe(agents.length);
-    expect(r.revisions).toBeGreaterThan(5);
-    expect(await env.sql`select 1 from config_revisions where files::text ~ 'own_agent'`).toHaveLength(0);
-    expect(await env.sql`select 1 from members where id = any(${agents.map((m) => m.id)}) and disabled_at is null`).toHaveLength(0);
-    expect(await env.sql`select 1 from sessions where member_id = any(${agents.map((m) => m.id)}) and revoked_at is null`).toHaveLength(0);
-    env.ctx.snapshots.clear();
-    const snap = await snapshotFor(env.ctx, (await active(env.ctx)).rev);
-    expect(snap.members.get(agents[0]!.id)).toMatchObject({ kind: "agent", manager: expect.any(String) });
   });
 });

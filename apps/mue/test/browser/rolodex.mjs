@@ -147,6 +147,8 @@ async function main() {
     };
 
     row = "F4"; // a slow save
+    /** The tag is there and its save is answered: a live update can show it before that. */
+    const saved = (tag) => page.locator(".rx-tag:has(.chip-x:enabled)", { hasText: tag }).waitFor({ timeout: 5000 });
     await page.getByRole("button", { name: "Add tag", exact: true }).click();
     const box = page.getByRole("combobox", { name: "Add a tag" });
     let held = await hold();
@@ -158,11 +160,11 @@ async function main() {
     await page.waitForTimeout(100);
     check("a second tag during the save stays in the box, and says why", (await box.inputValue()) === "concern:second" && (await page.locator(".rx-tag-box [role=alert]").textContent()).includes("still being saved"));
     held.go();
-    await page.locator(".rx-tag", { hasText: "first" }).waitFor({ timeout: 5000 });
+    await saved("first");
     await page.waitForTimeout(100);
     check("saving the first leaves it there", (await box.inputValue()) === "concern:second" && !(await page.locator(".rx-tag-box [role=alert]").count()), await box.inputValue());
     await box.press("Enter");
-    await page.locator(".rx-tag", { hasText: "second" }).waitFor({ timeout: 5000 });
+    await saved("second");
     c = await person(id);
     check("both tags are on the person", labels(c, "concern").length === 2, c.tags.map((t) => t.tag));
     check("a saved tag empties the box", (await box.inputValue()) === "");
@@ -242,8 +244,30 @@ async function main() {
     held.go();
     await page.locator(".rx-note [role=alert]", { hasText: "Refused by the test" }).waitFor({ timeout: 5000 });
     check("a refused save keeps the text", (await edit.inputValue()) === "Likes late calls");
+    // A live update reads the person just before the save, and its answer comes after the save's. What is read later waits
+    // until the check is done: it would hide a wrong answer.
+    const theirs = (u) => u.pathname === `/v1/email/contacts/${id}`;
+    let isRead, answerOld, answerRest, first = true;
+    const wasRead = new Promise((r) => (isRead = r)), oldGate = new Promise((r) => (answerOld = r)), restGate = new Promise((r) => (answerRest = r));
+    await page.route(theirs, async (route) => {
+      if (!first) { await restGate; return route.fallback(); }
+      first = false;
+      const response = await route.fetch();
+      isRead();
+      await oldGate;
+      await route.fulfill({ response });
+    });
+    await api("PATCH", `/v1/email/contacts/${other}`, { summary: `Changed ${Date.now()}` });
+    await wasRead;
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await edit.waitFor({ state: "detached", timeout: 5000 });
+    const shown = async () => `${(await page.locator(".rx-note-body").textContent()).trim()}${(await page.locator(".rx-note-head").textContent()).includes("edited") ? ", edited" : ""}`;
+    const atOnce = await shown();
+    answerOld();
+    await page.waitForTimeout(300);
+    const later = await shown();
+    check("the saved note shows at once, and an older read does not bring the old one back", atOnce === "Likes late calls, edited" && later === atOnce, [atOnce, later]);
+    answerRest();
     check("and is saved on the next try, marked as edited", (await person(id)).notes[0]?.body === "Likes late calls" && (await page.locator(".rx-note-head").textContent()).includes("edited"));
 
     row = "N4"; // deleted, and put back
@@ -386,8 +410,9 @@ async function main() {
     thread = (await api("POST", "/v1/channels/general/threads", { title: `Beds ${P}`, body: "The beds are dry." })).id;
     await api("POST", `/v1/threads/${thread}/messages`, { body: "Second mail." });
     const inThread = `/v1/threads/${thread}`;
-    let may = true;
+    let may = true, slow;
     const asEmail = (p) => p.route((u) => u.pathname === inThread, async (route) => {
+      await slow;
       const response = await route.fetch(), t = await response.json();
       const mail = (m) => [m.id, { receipt: m.id, from: address, name: "Wren Hart", not_participant: false, subject: "Beds", eml: null, reopened: false, reopen_refused: null }];
       await route.fulfill({ response, json: { ...t, email: {
@@ -406,9 +431,23 @@ async function main() {
     check("one set of initials, from the name", initials.length === 3 && initials.every((x) => x === "WH"), initials);
     check("the head says who they are in one line", (await glance.textContent()) === "Wren Hart · Site lead at Hazel Lane · Runs the beds · 1 note", await glance.textContent());
     const stood = await where();
+    let readOn;
+    slow = new Promise((r) => (readOn = r));
+    const rereads = page.waitForRequest((r) => r.method() === "GET" && new URL(r.url()).pathname === inThread, { timeout: 10000 });
+    await api("POST", `/v1/threads/${thread}/messages`, { body: "Said meanwhile." });
+    await rereads;
+    await page.waitForTimeout(100);
+    const during = await where();
+    check("a live update being read moves nothing", during === stood, [stood, during]);
     await who.click();
     await card.getByText("Likes late calls").waitFor({ timeout: 5000 });
-    check("nothing moved", (await where()) === stood);
+    const opened = await where();
+    check("nothing moved", opened === stood, [stood, opened]);
+    slow = undefined;
+    readOn();
+    await page.locator(".msg", { hasText: "Said meanwhile." }).waitFor({ timeout: 10000 });
+    const after = await where();
+    check("nor once it is read", after === stood, [stood, after]);
     check("their line, and their other tags only", (await card.locator(".rx-role").textContent()).startsWith("Site lead at Hazel Lane") && (await card.locator(".rx-tag-name").allTextContents()).every((x) => x.startsWith("concern:")));
     await page.keyboard.press("Escape");
     check("Escape closes it and gives the name the focus", !(await card.count()) && (await who.evaluate((el) => document.activeElement === el)));
@@ -543,6 +582,25 @@ async function main() {
     await page.setViewportSize({ width: 1440, height: 900 });
     for (const [who, tag] of [[id, "tech-stack:rust"], [other, "technical:no"]]) await api("DELETE", `/v1/email/contacts/${who}/tags/${encodeURIComponent(tag)}`);
 
+    /** Does `act`, an undo or a redo, and replaces the page's read after it with a later one, as a live update does. The later one waits for `open`. */
+    const replaced = async (is, summary, act) => {
+      let pending = [];
+      await page.route(is, (route) => (route.request().method() === "GET" && pending ? new Promise((done) => pending.push(() => done(route.fallback()))) : route.fallback()));
+      const reads = async (n) => { for (const end = Date.now() + 10_000; pending.length < n; await page.waitForTimeout(20)) if (Date.now() > end) throw new Error(`read ${pending.length} times, not ${n}`); };
+      const answer = page.waitForResponse((r) => r.request().method() !== "GET" && r.url().endsWith("/undone"), { timeout: 10000 });
+      await act();
+      await (await answer).finished();
+      await page.waitForTimeout(100);
+      await reads(1);
+      const before = pending.length;
+      await api("PATCH", `/v1/email/contacts/${other}`, { summary });
+      await reads(before + 1);
+      await page.waitForTimeout(500);
+      for (const go of pending.splice(0, pending.length - 1)) go();
+      await page.waitForTimeout(300);
+      return { open: () => { const rest = pending; pending = null; for (const go of rest) go(); } };
+    };
+
     row = "P1"; // an update suggested on a person's page
     /** Rosa's tags beside the company the rows above gave them. */
     const put = (x) => x.tags.map((t) => t.tag).filter((t) => !t.startsWith("company:"));
@@ -592,6 +650,16 @@ async function main() {
     check("Undo takes it off, and it waits again", !put(c).length && !c.notes.length && !(await decided.count()));
     const undid = async () => (await waits.locator(".rx-again").textContent()).replace(/\s+/g, " ");
     check("the line says accepting was undone, though the first row was left out", / undid accepting these /.test(await undid()), await undid());
+    // Redo reads the list again, and that read is replaced: meanwhile the page has the list from before, where the decision
+    // is still undone.
+    const needsMe = await replaced((u) => u.pathname === "/v1/needs-me" && !u.searchParams.has("count"), "Grows hostas and moss", () => waits.getByRole("button", { name: "Redo" }).click());
+    const stayed = await decided.count();
+    needsMe.open();
+    await decided.waitFor({ timeout: 5000 }).catch(() => {});
+    check("Redo shows the decision while the list is still the one from before it, and after", stayed === 1 && (await decided.count()) === 1 && !(await waits.count()), [stayed, await decided.count()]);
+    await decided.getByRole("button", { name: "Undo" }).click();
+    await waits.waitFor({ timeout: 5000 });
+    check("undone once more, it waits again", !(await decided.count()) && !put(await person(other)).length);
     await waits.getByRole("button", { name: "Redo" }).click();
     await decided.waitFor({ timeout: 5000 });
     c = await person(other);
@@ -656,9 +724,11 @@ async function main() {
     check("one row in the timeline for all three", (await event.count()) === 1 && /added.*stage:trial.*and a note/.test(await event.textContent()), await event.allTextContents());
 
     row = "A2"; // Undo on the tag, and it sticks
-    await chip.getByRole("button", { name: `Undo stage:trial, added by @${bot}` }).click();
     const undone = page.locator(".rx-undone", { hasText: "stage:trial" });
+    const rosas = await replaced((u) => u.pathname === `/v1/email/contacts/${other}`, "Grows hostas and sedge", () => chip.getByRole("button", { name: `Undo stage:trial, added by @${bot}` }).click());
     await undone.waitFor({ timeout: 5000 });
+    check("the tag goes when the page says so, though a later read is still under way", !(await chip.count()));
+    rosas.open();
     check("the tag is off, the rest stays", !put(await person(other)).includes("stage:trial") && put(await person(other)).includes("role:head-gardener") && !(await chip.count()));
     const refused = await mue("contacts", "tag", rosa, "stage:trial", ...why);
     check("the agent cannot add it again from the same thread", refused.code !== 0 && /decided against stage:trial/.test(refused.out), refused.out);

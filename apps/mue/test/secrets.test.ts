@@ -1,13 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createBunWebSocket } from "hono/bun";
 import { readFileSync } from "node:fs";
-import { canonical } from "../src/domain/config.ts";
-import { sha256 } from "../src/domain/ids.ts";
 import type { Actor } from "../src/domain/access.ts";
 import { Problem } from "../src/domain/problem.ts";
 import { createSession } from "../src/server/auth.ts";
 import { active, createDraft, mergeDraft } from "../src/server/config.ts";
-import { migrate } from "../src/server/db.ts";
 import { Tailer } from "../src/server/events.ts";
 import { buildApp } from "../src/server/http.ts";
 import { deleteSecret, deliverSecrets, listSecrets, revealSecret, scrubForClaim, secretEvents, setSecret } from "../src/server/secrets.ts";
@@ -553,24 +550,6 @@ test("clear and history over HTTP: grants, limits, and no value in either answer
     expect((await call("ada", "DELETE", "/v1/secrets/db-pass")).status).toBe(404);
     expect((await call("ada", "GET", "/v1/secrets/db-pass/events")).text + cleared.text).not.toContain("hunter");
     expect(await leaks(e, "hunter")).toEqual([]);
-  } finally {
-    await e.close();
-  }
-});
-
-test("migration 0031 purges the set hashes cached before secrets.set left the request cache, and nothing else", async () => {
-  const e = await testEnv();
-  try {
-    const ada = e.snap.byHandle.get("ada")!;
-    // The legacy shape: an unsalted hash of the path and the value, kept with the route's answer.
-    const legacy = sha256(canonical({ path: "/v1/secrets/db-pass", body: { value: "hunter2" } }));
-    await e.sql`insert into requests (member_id, key, request_id, route, body_hash, status, response) values
-      (${ada}, 'k-set', 'rq_set', 'secrets.set', ${legacy}, 200, ${e.sql.json({ name: "db-pass", version: 1 } as never)}),
-      (${ada}, 'k-reply', 'rq_reply', 'threads.reply', 'h', 200, ${e.sql.json({} as never)})`;
-    await e.sql`delete from schema_migrations where name = '0031_purge_cached_secret_sets.sql'`;
-    await migrate(e.sql);
-    expect((await e.sql`select key from requests where route = 'secrets.set'`).length).toBe(0);
-    expect((await e.sql`select key from requests where route = 'threads.reply'`).map((r) => r["key"])).toEqual(["k-reply"]);
   } finally {
     await e.close();
   }

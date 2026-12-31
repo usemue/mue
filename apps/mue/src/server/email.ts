@@ -5,8 +5,9 @@
 import PostalMime from "postal-mime";
 import postgres from "postgres";
 import { adminActor, adminInOwnSession, admissionOf, can, holds, ownSession, refuse, type Actor } from "../domain/access.ts";
-import { isMap, isScalar, parse as parseYaml, parseDocument, stringify, type Pair } from "yaml";
+import { isMap, isScalar, stringify, type Pair } from "yaml";
 import { canonical, emailRoutesFile, type Channel, type EmailSetup, type Snapshot } from "../domain/config.ts";
+import { parse as parseYaml, parseDocument } from "../domain/config-yaml.ts";
 import { EMAIL_LOCAL, explainMatch, primaryOf, routeFor, type EmailRoute } from "../domain/email-routes.ts";
 import {
   addressList, domainOf, followUpAt, followUpSpec, hiddenChar, loopReason, MAX_ATTACHMENTS, messageIds, normAddress, oneLine, projection, sanitize, senderAllowed,

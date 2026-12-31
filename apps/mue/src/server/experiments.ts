@@ -246,7 +246,7 @@ export type MetricKey = (typeof METRICS)[number]["key"];
 export type Stats = Record<MetricKey, number>;
 export type Outcome = "out" | "open" | "escaped" | "failed" | "cancelled" | "ended";
 
-const LOST = ["lost", "run_failed", "run_ended_without_exit", "limit_exhausted", "auth_failed", "host_terminating", "wrapper_restarted"];
+const LOST = ["lost", "run_failed", "run_ended_without_exit", "limit_exhausted", "auth_failed", "host_terminating", "prepare_interrupted", "wrapper_restarted"];
 const TERMINAL = ["settled", "failed", "cancelled", "migrated"];
 
 export interface Summary { median: number; p90: number; mean: number }

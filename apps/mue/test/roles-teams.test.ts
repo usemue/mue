@@ -2,8 +2,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { isAdmin, type Actor } from "../src/domain/access.ts";
 import { Problem } from "../src/domain/problem.ts";
-import { createSession } from "../src/server/auth.ts";
-import { active, createDraft, mergeDraft } from "../src/server/config.ts";
+import { createSession, issueTicketAs } from "../src/server/auth.ts";
+import { active, createDraft, mayApply, mergeDraft } from "../src/server/config.ts";
 import { buildApp } from "../src/server/http.ts";
 import * as people from "../src/server/people.ts";
 import { testEnv, type TestEnv } from "../src/testkit.ts";
@@ -53,6 +53,20 @@ test("admins change roles; owner changes need an owner; a member cannot; the las
   expect((await snap()).members.get(ada.memberId)?.role).toBe("admin");
   await people.setRole(env.ctx, bob, "ada", "owner");
   await people.setRole(env.ctx, ada, "bob", "admin");
+});
+
+test("a member is issued only its own CLI login, and an admin nothing for an owner; only an owner changes the remotes", async () => {
+  const bob = await as("bob"), cara = await as("cara");
+  for (const [purpose, handle] of [["login", "dan"], ["login", "cara"], ["cli-login", "dan"], ["host", "claude"]] as const) {
+    expect([purpose, handle, await code(issueTicketAs(env.ctx, cara, purpose, handle))]).toEqual([purpose, handle, "forbidden"]);
+    expect((await issueTicketAs(env.ctx, bob, purpose, handle)).ticket).toBeString();
+  }
+  expect((await issueTicketAs(env.ctx, cara, "cli-login", "cara")).ticket).toBeString();
+  for (const purpose of ["login", "cli-login"] as const) expect(await code(issueTicketAs(env.ctx, bob, purpose, "ada"))).toBe("forbidden");
+  // A remote sends the repositories' history off the server.
+  const s = await snap();
+  const may = (who: Actor) => mayApply(s, s, who, { "repos.yaml": "remotes: []\n" }).ok;
+  expect([may(cara), may(bob), may(ada)]).toEqual([false, false, true]);
 });
 
 test("admins create, rename and fill a team; members are added and taken out of their files", async () => {

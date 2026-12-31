@@ -1,12 +1,12 @@
 // Passkeys in the browser: sign in, and add or remove your own (Settings). HTTPS only.
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { createResource, createSignal, For, Show } from "solid-js";
-import { afterSignIn } from "./after-sign-in.ts";
+import { afterSignIn } from "../domain/after-sign-in.ts";
 import { ago, api, problemText } from "./api.ts";
 
 export const passkeysAvailable = () => window.isSecureContext && "PublicKeyCredential" in window;
 
-export function PasskeySignIn() {
+export function PasskeySignIn(props: { second?: boolean }) {
   const [err, setErr] = createSignal("");
   const signIn = async () => {
     setErr("");
@@ -21,7 +21,7 @@ export function PasskeySignIn() {
   };
   return (
     <Show when={passkeysAvailable()} fallback={<p class="muted small">Passkeys work on Mue's HTTPS address (Tailscale); here, use a login link.</p>}>
-      <button class="btn primary" onClick={signIn}>Sign in with a passkey</button>
+      <button class={`btn ${props.second ? "" : "primary"}`} onClick={signIn}>Sign in with a passkey</button>
       <Show when={err()}><div class="error">{err()}</div></Show>
     </Show>
   );

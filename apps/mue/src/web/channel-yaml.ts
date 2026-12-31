@@ -89,7 +89,7 @@ export function workflowId(title: string, taken: string[]): string {
 // ---- The flow canvas's channel edits ----
 
 /** `options`: what the model takes beside the effort. */
-export interface RunEdit { adapter: string; workspace: string; provider: string; model: string; effort?: string; options?: Readonly<Record<string, string | number | boolean>>; worktree?: boolean; runtime_mode?: string }
+export interface RunEdit { adapter: string; workspace: string; provider: string; model: string; effort?: string; options?: Readonly<Record<string, string | number | boolean>>; worktree?: boolean; runtime_mode?: string; /** Shown, never edited here. */ environment?: string }
 export type ExitKind = "settle" | "wait" | "fail";
 
 /** One channel's pending edits from the flow canvas; only the keys present are written. */
@@ -121,7 +121,7 @@ export function editChannel(source: string, e: ChannelEdit): string {
       const r = e.run;
       doc.setIn(["process", "run"], doc.createNode({
         adapter: r.adapter, workspace: r.workspace, provider: r.provider, model: r.model,
-        ...(r.effort ? { effort: r.effort } : {}), ...(Object.keys(r.options ?? {}).length ? { options: r.options } : {}), ...(r.worktree ? { worktree: true } : {}), ...(r.runtime_mode ? { runtime_mode: r.runtime_mode } : {}),
+        ...(r.effort ? { effort: r.effort } : {}), ...(Object.keys(r.options ?? {}).length ? { options: r.options } : {}), ...(r.worktree ? { worktree: true } : {}), ...(r.runtime_mode ? { runtime_mode: r.runtime_mode } : {}), ...(r.environment ? { environment: r.environment } : {}),
       }, { flow: true }));
     }
     if (e.prompt !== undefined) doc.setIn(["process", "prompt"], e.prompt);

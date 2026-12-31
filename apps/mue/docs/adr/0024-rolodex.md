@@ -158,18 +158,10 @@ ignored by pattern.
 - It keeps `note`, with its text, neither read nor written from here: step 1's release shows it, and may be put back. A later
   release drops it. It drops `organisation` and `role`, which step 1's release neither reads nor writes: that release runs on
   the migrated database, where it shows no team notes.
-- A server from before Rolodex reads both columns, so going back that far now needs them put back first, filled from the tags
-  ([Rolodex](../integrations.md#rolodex)). It shows no note that became a summary, and what it writes to those columns does not become a tag
-  when a newer release is back.
-- That server refuses a configuration with `contacts:`, also one a thread is only pinned to: the thread's page and its
-  channel's list would answer 500. `mue-server admin drop-contacts`, from the newer server, takes the key out of every stored
-  revision in place, so pins hold ([Rolodex](../integrations.md#rolodex)). A file it cannot rewrite is named, and nothing changes.
 - Migration `0064_rolodex_proposals.sql` (step 4) only adds: the proposals, and `proposed_by` on tags and notes. Step 3's
   release runs on it and shows no proposals.
 - Migration `0065_rolodex_agent_changes.sql` (step 5) only adds: `change_id` on tags and notes, `evidence` on notes. Step 4's
   release runs on it and shows what agents wrote as added by them, without the evidence of a note or an Undo of the whole.
-- That release refuses a configuration with `contacts: agents:`. `mue-server admin drop-contact-agents` takes the key out of
-  every stored revision, as `drop-contacts` does for the whole.
 - "Outside mail" is the claimed thread's trust, as everywhere in Mue. A trusted run that opens an email thread with `mue show`
   is still a trusted run: list only agents whose prompt does not send them to read mail.
 - An agent proposes nothing until its channel's prompt tells it to: that is Configuration, merged apart from the release.

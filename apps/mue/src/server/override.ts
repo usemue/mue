@@ -1,9 +1,10 @@
 // Run overrides (ADR 0023): another whole run for one thread, or for a lineage's later steps too (`mue override`).
 // `threads.run_key` is always the run in effect, so offers, holds and claims read it as before; what chose it is
-// `threads.run_override`. The workspace, worktree, runtime_mode and budget stay the channel's, and so do its options on
+// `threads.run_override`. The workspace, worktree, runtime_mode, environment and budget stay the channel's, and so do its options on
 // the same model unless the override has its own.
 import { admissionOf, mayOverrideRun, overrideReaches, refuse, visible, workScopeReaches, type Actor } from "../domain/access.ts";
 import type { Channel, Snapshot } from "../domain/config.ts";
+import { environmentProblem, inEnvironment } from "../domain/environments.ts";
 import { conflict, forbidden, invalid, Problem } from "../domain/problem.ts";
 import { configOf, OptionChangesSpec, reroutesChoice } from "../domain/reroute.ts";
 import { changedOptions, optionProblem, type OptionChanges, optionsText, runKeysFor, type RunOptions } from "../domain/run-key.ts";
@@ -54,8 +55,8 @@ type Target = Pick<ThreadRow, "id" | "channel_id" | "lineage_id" | "run_for" | "
 /**
  * The adverts of the wrappers `th` could be overridden to run on: of the agents that may take it. Those agents are
  * the channel's `work` and `overflow`, or the one it is staged for, under the same per-agent rules an offer applies
- * (sensitive channels, work filter, `runs_on`) and the thread's own workspace and runtime_mode. A wrapper that is offline or draining still
- * counts: it comes back.
+ * (sensitive channels, work filter, `runs_on`) and the thread's own workspace, runtime_mode and environment. A wrapper that is offline or
+ * draining still counts: it comes back.
  */
 export async function offeringAdverts(t: Tx | Sql, snap: Snapshot, ch: Channel, run: Run, th: Target): Promise<Advert[]> {
   // A swarm's engine thread runs for its seat's agent alone, also while its stage is spent (ADR 0017).
@@ -75,7 +76,7 @@ export async function offeringAdverts(t: Tx | Sql, snap: Snapshot, ch: Channel, 
   const out: Advert[] = [];
   for (const r of rows) {
     const a = r.adverts as Advert;
-    if (!a.workspaces?.includes(th.run_workspace) || runtimeAboveCap(run.runtime_mode, a.runtime_mode)) continue;
+    if (!a.workspaces?.includes(th.run_workspace) || runtimeAboveCap(run.runtime_mode, a.runtime_mode) || environmentProblem(a, run)) continue;
     if (a.runner === undefined || (!swarm && await takesStep(t, snap, a.runner, r.member_id, ch, { ...ch, run }))) out.push(a);
   }
   return out;
@@ -120,7 +121,7 @@ async function overrideProblem(t: Tx, snap: Snapshot, actor: Actor, ch: Channel,
     const why = optionsRefused(adverts, key, options);
     return why === null ? null : conflict("option_not_offered", `no agent that may take this thread in ${ch.path} runs ${key} with ${optionsText(options)}: ${why}`, { offered });
   }
-  return conflict("run_not_offered", `no agent that may take this thread in ${ch.path} offers ${key} in workspace ${th.run_workspace}; offered: ${offered.join(", ") || "nothing"}`, { offered });
+  return conflict("run_not_offered", `no agent that may take this thread in ${ch.path} offers ${key} in workspace ${th.run_workspace}${inEnvironment(run)}; offered: ${offered.join(", ") || "nothing"}`, { offered });
 }
 
 /** Set, replace or (null) take off a thread's override, and the run key that follows from it. Caller holds the thread lock. */
@@ -388,23 +389,6 @@ export async function endOverrides(ctx: Ctx, t: Tx, snap: Snapshot, channelIds: 
     // Refused here now: recorded, for `mue why`.
     await takeLineageRun(t, snap, th, run);
   }
-}
-
-/**
- * Every override goes, for a rollback (`dropRunOverrides`): the older server starts the channel's run whatever `run_key`
- * says, so no thread it could start, a claimed or finished one put back to work included, may keep another key. What a
- * finished thread ran on stays on its claims; its own dates do not move. Returns how many.
- */
-export async function dropOverrides(ctx: Ctx, t: Tx): Promise<number> {
-  const snap = configOf(await active(ctx, t));
-  await t`update lineages set run_override = null where run_override is not null`;
-  const rows = await t<ThreadRow[]>`select * from threads where run_override is not null order by id for no key update`;
-  for (const th of rows) {
-    const run = await pinnedRun(ctx, t, snap, th);
-    if (isTerminal(th.state)) await t`update threads set run_override = null, run_key = ${run ? effectiveRun(run).key : th.run_key} where id = ${th.id}`;
-    else await setThreadRun(t, th, run, null, null);
-  }
-  return rows.length;
 }
 
 /**

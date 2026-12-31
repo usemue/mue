@@ -1,5 +1,5 @@
 // Edits to secrets.yaml from the Secrets page: definitions and grants only, never a value. Comments, the other secrets
-// and the keys the form does not show (kind, owner, delivery) are kept; the result goes through a configuration draft.
+// and the keys the form does not show (kind, owner) are kept; the result goes through a configuration draft.
 import { isMap, parse, parseDocument } from "yaml";
 import { SECRET_NAME, SECRET_VAR, secretVar } from "../domain/config.ts";
 import { edit, unpadLists } from "../domain/yaml-edit.ts";
@@ -14,17 +14,19 @@ export interface SecretDefinition {
   var: string;
   agent_visible: boolean;
   script_env: boolean;
+  /** `delivery: server`: Mue's own use alone. */
+  server: boolean;
   grants: Record<(typeof GRANT_NAMES)[number], string[]>;
 }
 
-export const NEW_SECRET: SecretDefinition = { description: "", var: "", agent_visible: false, script_env: false, grants: { use: [], reveal: [], edit: [] } };
+export const NEW_SECRET: SecretDefinition = { description: "", var: "", agent_visible: false, script_env: false, server: false, grants: { use: [], reveal: [], edit: [] } };
 
 /** The definition of `name` in the file, or null when it has none. */
 export function readSecret(source: string, name: string): SecretDefinition | null {
   const def = (parseDocument(source).toJS() as typeof SecretsFile.Type | null)?.[name];
   if (!def) return null;
   return {
-    description: def.description ?? "", var: def.var ?? secretVar(name), agent_visible: !!def.agent_visible, script_env: !!def.script_env,
+    description: def.description ?? "", var: def.var ?? secretVar(name), agent_visible: !!def.agent_visible, script_env: !!def.script_env, server: def.delivery === "server",
     grants: { use: [...(def.grants?.use ?? [])], reveal: [...(def.grants?.reveal ?? [])], edit: [...(def.grants?.edit ?? [])] },
   };
 }
@@ -41,6 +43,7 @@ export function upsertSecret(source: string, name: string, def: SecretDefinition
     if (def.description !== was.description) put(["description"], def.description || undefined);
     if (def.var !== was.var) put(["var"], def.var === secretVar(name) ? undefined : def.var);
     for (const k of ["agent_visible", "script_env"] as const) if (def[k] !== was[k]) put([k], def[k] || undefined);
+    if (def.server !== was.server) put(["delivery"], def.server ? "server" : undefined);
     for (const g of GRANT_NAMES) {
       if (def.grants[g].join() === was.grants[g].join()) continue;
       const list = doc.createNode(def.grants[g]);

@@ -1,9 +1,9 @@
 // Databases (ADR 0012): `databases/<name>.yaml` compiled, and who holds what on each. Pure: no engine, no clock.
 import net from "node:net"; // the default import: a named one breaks the web app under `vite dev`, which loads this file too
-import { parse as parseYaml } from "yaml";
 import { DatabaseFile, decode } from "../schema/config.ts";
 import { adminActor, matches, type Actor } from "./access.ts";
 import type { Files, Snapshot } from "./config.ts";
+import { parse as parseYaml, type Borrowed } from "./config-yaml.ts";
 
 export type DbEngine = "postgres" | "mysql" | "sqlite";
 /** `login`: proxy mode with no access named: whatever the database login itself may do. */
@@ -92,7 +92,7 @@ export function hostProblem(engine: DbEngine, host: string): string | null {
  * `fresh`: new configuration being accepted, against `prior`, the revision it would replace: a host Mue does not connect
  * to is refused unless `prior` has it. Stored revisions still compile; connecting is what refuses theirs.
  */
-export function compileDatabases(files: Files, byHandle: ReadonlyMap<string, string>, teams: ReadonlyMap<string, unknown>, secrets: ReadonlyMap<string, unknown>, invalid: { path: string; message: string }[], fresh: { prior: Snapshot | undefined } | null = null): Map<string, Database> {
+export function compileDatabases(files: Files, byHandle: ReadonlyMap<string, string>, teams: ReadonlyMap<string, unknown>, secrets: ReadonlyMap<string, unknown>, invalid: { path: string; message: string }[], fresh: { prior: Snapshot | undefined } | null = null, borrowed?: Borrowed): Map<string, Database> {
   const out = new Map<string, Database>();
   for (const file of Object.keys(files).sort()) {
     if (!file.startsWith("databases/")) continue;
@@ -104,7 +104,7 @@ export function compileDatabases(files: Files, byHandle: ReadonlyMap<string, str
     }
     let f: DatabaseFile;
     try {
-      f = decode(DatabaseFile, parseYaml(files[file]!));
+      f = decode(DatabaseFile, parseYaml(files[file]!, borrowed));
     } catch (e) {
       bad(e instanceof Error ? e.message.replace(/^SchemaError\(|\)$/g, "") : String(e));
       continue;

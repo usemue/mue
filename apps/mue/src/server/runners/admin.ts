@@ -3,23 +3,18 @@
 import { adminActor, adminInOwnSession, refuse, type Actor } from "../../domain/access.ts";
 import { runnerOf, type Files, type Runner, type Snapshot } from "../../domain/config.ts";
 import { newId, randomToken, sha256 } from "../../domain/ids.ts";
-import { conflict, forbidden, notFound, Problem } from "../../domain/problem.ts";
-import { droppedBudgets, droppedDevin, droppedHosting, droppedRunners, droppedWork } from "../../domain/run-adapters.ts";
+import { conflict, notFound, Problem } from "../../domain/problem.ts";
 import { PASS_DEVICE } from "../auth.ts";
-import { active, pinnedFor, rewriteRevisions } from "../config.ts";
-import { workspace } from "../content.ts";
+import { active, pinnedFor } from "../config.ts";
 import type { Ctx } from "../context.ts";
 import { tx, type Tx } from "../db.ts";
 import { emit } from "../events.ts";
-import { forgetHosting, hostedList } from "../hosting.ts";
+import { hostedList } from "../hosting.ts";
 import { leadAdmits, leadSkill, sensitiveLead } from "../leadlane.ts";
-import { serverSecret } from "../secrets.ts";
-import { getClaim, pinRefused, pruneWrapper, stopRun } from "../work.ts";
-import { unlessGone, type Ref } from "./adapter.ts";
-import { adapterFor, type MakeAdapter } from "./loop.ts";
+import { getClaim, pinRefused } from "../work.ts";
 import { spentOn } from "./spend.ts";
 import { takesNoWork, workingOn } from "./work.ts";
-import { amount, awakeOn, blockedText, closeNotice, KEY_VAR, reachability, runnerAdvert, runnerRow, sessionKeys, unitOf, vendorName, type RunnerRow } from "./state.ts";
+import { amount, awakeOn, blockedText, KEY_VAR, reachability, runnerAdvert, runnerRow, sessionKeys, unitOf, vendorName } from "./state.ts";
 
 /** Every configured runner for Operations: how it is, whom it runs, and its key. Administrators. */
 export async function listRunners(ctx: Ctx, actor: Actor) {
@@ -176,160 +171,4 @@ export async function redeemWake(ctx: Ctx, claimId: string, key: string, code: s
   if ("wrong" in out) throw new Problem(403, "wrong_code", `This ${what}'s pass is given only with the code in the message that started it: run the mue redeem line of that message as it is written`, { try: "stop" });
   if ("again" in out) throw new Problem(409, "already_redeemed", `This ${what}'s pass was handed out already, and it is handed out once`, { try: "stop" });
   return { wake: claimId, ...out };
-}
-
-/**
- * `mue-server admin drop-runners`: before a server from before ADR 0028 is put back. It would take a runner's row for a
- * wrapper and a wake's pass for a claim's token, and refuses `ops/runners.yaml` and `adapter: factory`, also in a revision
- * a thread is pinned to. So the runners' wakes, passes, keys and rows go, and the configuration comes out of every stored
- * revision in place (`droppedRunners`). Computers are deleted where the vendor can be reached; `left` names the others.
- */
-export async function dropRunners(ctx: Ctx, adapterOf: MakeAdapter = adapterFor): Promise<{ revisions: number; left: string[] }> {
-  const snap = await active(ctx);
-  await noneNamed(ctx, "factory|devin", "a cloud run");
-  const left = await endDevin(ctx, adapterOf);
-  for (const m of await ctx.sql<{ runner: string; name: string; machine_id: string | null }[]>`select runner, name, machine_id from runner_machines order by runner, name`) {
-    const r = snap.runners.get(m.runner);
-    const key = r ? await serverSecret(ctx, r.secret) : null;
-    try {
-      const machines = r && key ? adapterOf(r, key.trim()).machines : undefined;
-      if (!machines) throw new Error("no key");
-      const id = m.machine_id ?? (await machines.find(m.name));
-      if (id) await unlessGone(() => machines.drop(id), undefined);
-    } catch {
-      left.push(`${m.name} (${m.runner})`);
-    }
-  }
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    const now = await active(ctx, t);
-    for (const h of await t<{ id: string }[]>`select id from hosts where runner is not null and pruned_at is null order by id`) await pruneWrapper(ctx, t, now, h.id, "runner_removed", null);
-    await t`delete from sessions where device = ${PASS_DEVICE}`;
-    for (const r of await t<Pick<RunnerRow, "notice_id">[]>`select notice_id from runners where notice_id is not null`) await closeNotice(t, r.notice_id);
-    await closeBudgets(t);
-    await closeWorkNotices(t);
-    await forgetHosting(t);
-    for (const table of ["runner_keys", "runner_sessions", "runner_machines", "runner_spend", "runners"]) await t`delete from ${t(table)}`;
-    return { left, revisions: await rewriteRevisions(t, "ops/runners.yaml|factory|devin", droppedRunners) };
-  });
-}
-
-/** Refuse while a project.yaml names a run on one of these adapters, which no rewrite of revisions reaches. */
-async function noneNamed(ctx: Ctx, adapters: string, what: string): Promise<void> {
-  const repo = await workspace(ctx), named: string[] = [], names = new RegExp(`\\badapter:\\s*["']?(${adapters})\\b`);
-  for (const { slug } of await ctx.sql<{ slug: string }[]>`select slug from projects where repo = 'workspace' order by slug`) {
-    if (names.test((await repo.read(`projects/${slug}/project.yaml`)) ?? "")) named.push(slug);
-  }
-  if (named.length) throw forbidden(`these projects name ${what} in project.yaml, which the older server refuses: ${named.join(", ")}. Take it out first (mue project-edit <slug> --no-lead-run, or its instances: block)`);
-}
-
-/**
- * Take the Devin runners down, before any server from before them: their claims end, with the work back in the queue, their
- * sessions are stopped where Devin can be reached, and their rows go. What they spent stays. Names the sessions left at Devin.
- */
-async function endDevin(ctx: Ctx, adapterOf: MakeAdapter): Promise<string[]> {
-  const snap = await active(ctx), left: string[] = [];
-  const mine = [...snap.runners.values()].filter((r) => r.adapter === "devin");
-  for (const r of mine) {
-    const key = await serverSecret(ctx, r.secret), a = key ? adapterOf(r, key.trim()) : null;
-    for (const { ref } of await ctx.sql<{ ref: Ref }[]>`select ref from runner_sessions where runner = ${r.name} and ref is not null and (ended_at is null or end_reason = 'replaced') order by id`) {
-      try {
-        if (!a) throw new Error("no key");
-        await a.stop(ref);
-      } catch {
-        left.push(`${ref.url} (${r.name})`);
-      }
-    }
-  }
-  await tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    const now = await active(ctx, t), names = mine.map((r) => r.name);
-    for (const h of await t<{ id: string }[]>`select id from hosts where runner = any(${names}) and pruned_at is null order by id`) await pruneWrapper(ctx, t, now, h.id, "runner_removed", null);
-    for (const name of names) await endPasses(t, name);
-    for (const s of await t<{ notice_id: string }[]>`select notice_id from runner_sessions where runner = any(${names}) and notice_id is not null`) await closeNotice(t, s.notice_id);
-    for (const r of await t<{ notice_id: string }[]>`select notice_id from runners where name = any(${names}) and notice_id is not null`) await closeNotice(t, r.notice_id);
-    await t`delete from runner_sessions where runner = any(${names})`;
-    await t`delete from runners where name = any(${names})`;
-  });
-  return left;
-}
-
-/**
- * `mue-server admin drop-runners --devin`: before a server that runs Factory alone is put back. It refuses `adapter: devin`,
- * also in a revision a thread is pinned to. Factory's runners go on.
- */
-export async function dropDevin(ctx: Ctx, adapterOf: MakeAdapter = adapterFor): Promise<{ revisions: number; left: string[] }> {
-  await noneNamed(ctx, "devin", "a Devin run");
-  const left = await endDevin(ctx, adapterOf);
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    return { left, revisions: await rewriteRevisions(t, "devin", droppedDevin) };
-  });
-}
-
-/** Forget what was told of the leads' budgets, their owners' notices closed. */
-async function closeBudgets(t: Tx): Promise<void> {
-  for (const b of await t<{ notice_id: string | null }[]>`delete from lead_budgets returning notice_id`) await closeNotice(t, b.notice_id);
-}
-
-/** Close what administrators were told of work low on its budget: only the loop does it else, and the older server has none that does. */
-async function closeWorkNotices(t: Tx): Promise<void> {
-  for (const s of await t<{ notice_id: string }[]>`select notice_id from runner_sessions where notice_id is not null`) await closeNotice(t, s.notice_id);
-}
-
-/** End the work under way on runners, its threads back in the queue: a server that runs leads there only would leave it claimed for ever. The Devin runners came after work, so they go whole. */
-async function endWork(ctx: Ctx): Promise<{ ended: number; left: string[] }> {
-  await noneNamed(ctx, "devin", "a Devin run");
-  const live = await ctx.sql<{ id: string }[]>`select c.id from claims c join hosts h on h.id = c.host_id where h.runner is not null and c.kind = 'agent' and c.status <> 'ended' order by c.id`;
-  for (const c of live) await stopRun(ctx, c.id, "runner_removed", "its cloud runner takes no work any more", false);
-  return { ended: live.length, left: await endDevin(ctx, adapterFor) };
-}
-
-/**
- * `mue-server admin drop-runners --work`: before a server that runs leads on runners and no work is put back. It refuses
- * `work:` and `run.environment`, also in a revision a thread is pinned to. Leads go on; that server stops the sessions of work
- * and deletes their computers itself, since no project's lead has them.
- */
-export async function dropWork(ctx: Ctx): Promise<{ revisions: number; ended: number; left: string[] }> {
-  const done = await endWork(ctx);
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    await closeWorkNotices(t);
-    return { ...done, revisions: await rewriteRevisions(t, "work|environment|devin", droppedWork) };
-  });
-}
-
-/**
- * `mue-server admin drop-runners --budgets`: before a server from after ADR 0028 and before its budgets is put back. It
- * refuses `max_budget`, `budget` and hosted assistants, also in a revision a thread is pinned to, so they come out of every stored one. It would
- * then run every lead without a limit, so each runner is stopped too, until a person starts it. Nothing else of them goes.
- */
-export async function dropBudgets(ctx: Ctx): Promise<{ revisions: number; stopped: string[]; left: string[] }> {
-  const { left } = await endWork(ctx);
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    await closeBudgets(t);
-    await closeWorkNotices(t);
-    await forgetHosting(t);
-    for (const r of await t<Pick<RunnerRow, "notice_id">[]>`select notice_id from runners where blocked in ('budget_spent', 'spend_hidden')`) await closeNotice(t, r.notice_id);
-    await t`update runners set blocked = null, error = null, notice_id = null where blocked in ('budget_spent', 'spend_hidden')`;
-    const stopped = (await t<{ name: string }[]>`update runners set stopped_at = now(), stopped_by = null where stopped_at is null returning name`).map((r) => r.name).sort();
-    for (const name of stopped) await endPasses(t, name);
-    return { stopped, left, revisions: await rewriteRevisions(t, "budget|hosted|capacity|work|environment|devin", droppedBudgets) };
-  });
-}
-
-/**
- * `mue-server admin drop-hosted-assistants`: before a server with budgets and without hosted assistants (ADR 0027) is put back. It
- * refuses `own_agents.hosted`, `policy: cloud` and `unlimited`, also in a revision a thread is pinned to. People's own agents
- * keep their conversations and wait for a machine; that server deletes their computers, since its runner has no agents.
- */
-export async function dropHostedAssistants(ctx: Ctx): Promise<{ revisions: number; left: string[] }> {
-  const { left } = await endWork(ctx);
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    await closeWorkNotices(t);
-    await forgetHosting(t);
-    return { left, revisions: await rewriteRevisions(t, "hosted|unlimited|capacity|work|environment|devin", droppedHosting) };
-  });
 }

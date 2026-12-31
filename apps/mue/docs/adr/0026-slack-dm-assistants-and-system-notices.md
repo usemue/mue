@@ -60,8 +60,5 @@ its lead did not say (step 7's "your machine has been offline"), and the outbox 
 
 - The migration only adds: a nullable column and one more message kind. The previous server runs on it.
 - The previous server refuses `dm:`, in the active revision and in every revision a thread is pinned to. [Slack](../integrations.md#slack)
-  has the deploy order and the way back (`admin drop-dms`).
-- The previous server would post to a DM's link without asking whose DM it is, also after an unlink or a transfer. So
-  `drop-dms` deletes every DM's link too: that server posts to no DM, and the instances go on in Mue only. After the
-  next upgrade a person's next DM starts a new instance.
+  has the deploy order.
 - An app a person made by hand has to be updated by hand from the manifest before it takes DMs.

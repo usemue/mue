@@ -216,13 +216,6 @@ export async function settleHosting(ctx: Ctx, seen: Snapshot): Promise<void> {
   }
 }
 
-/** Forget who is hosted, before a server that knows nothing of it is put back: it would take their cloud run for a machine's. */
-export async function forgetHosting(t: Tx): Promise<void> {
-  await t`update own_agents set run = null where hosting is not null and run->>'adapter' = 'factory'`;
-  await t`update own_agents set hosting = null, hosting_by = null, hosting_at = null where hosting is not null`;
-  await t`update questions set answered_at = now(), answered_via = 'closed', answer = 'superseded' where ${openAsks(t)}`;
-}
-
 // ---- views --------------------------------------------------------------------------------------
 
 /** Hosting as the person's own page shows it (`agentId` null: they have no agent yet), or null where nobody is hosted. */

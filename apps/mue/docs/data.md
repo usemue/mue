@@ -24,13 +24,19 @@ mue secret-delete <name>               # clear the value; the definition stays
 mue secret-audit <name> [--limit N]    # who set, revealed, cleared or received it (edit or reveal holders, administrators)
 ```
 
-A run receives a secret when its channel names it in `access.secrets` and `process.secrets`, its agent holds `use` and
+A secret that only Mue itself uses, such as a sign-in provider's client secret, says `delivery: server`. While it does,
+no run gets it and nobody can reveal it, so it takes no `use` or `reveal` grant, and no channel may name it. A person who
+administers Mue can change the definition, and the stored value is then delivered and revealed as any other. Mue refuses that
+change from an agent, but an agent that administers Mue can get round it by making itself a person or signing in as one: give
+an agent that role only if you trust it with these values too.
+
+A run receives any other secret when its channel names it in `access.secrets` and `process.secrets`, its agent holds `use` and
 `reveal`, and the definition lets its kind of run have it.
 
 Clearing a value stops delivery and reveals at once. Versions that runs were or may have been given stay encrypted for
 one use: Mue redacts them from what those runs and their continuations write, as it does an old version after a
 rotation. While a run that was offered the secret has not ended, that is every version, delivered or not; they stay
-after it ends. Other versions are deleted. Mue uses secrets itself for databases, email and Slack: a connection whose
+after it ends. Other versions are deleted. Mue uses secrets itself for databases, email, Slack and sign-in: a connection whose
 secret is cleared can stop working until it has a new value, and the page names those it knows of to administrators.
 
 Removing a definition leaves its value stored unless you clear it too (the page offers to). Administrators see such a

@@ -7,7 +7,6 @@ import { newId, sha256 } from "../src/domain/ids.ts";
 import { Problem } from "../src/domain/problem.ts";
 import { createSession } from "../src/server/auth.ts";
 import { active, createDraft, mergeDraft } from "../src/server/config.ts";
-import { migrate } from "../src/server/db.ts";
 import { buildApp } from "../src/server/http.ts";
 import { kill, lift, why } from "../src/server/ops.ts";
 import * as people from "../src/server/people.ts";
@@ -575,49 +574,5 @@ describe("manual runs", () => {
     expect((await w.getThread(env.sql, th.id)).run_for).toBe(id("yan"));
     await apply({ "people/members/yan.yaml": null, "channels/shop/channel.yaml": shopNow });
     expect((await w.getThread(env.sql, th.id)).run_for).toBeNull();
-  });
-});
-
-describe("migration 0013", () => {
-  test("carries open dispatches whatever the id quoting, and keeps what it cannot resolve", async () => {
-    const m = await testEnv();
-    try {
-      const a = m.actor("ada");
-      const post = (title: string) => w.postRoot(m.ctx, a, "dev/implement", { title, body: "" });
-      const [bare, single, double, ghost, odd, closed] = [await post("bare"), await post("single"), await post("double"), await post("ghost"), await post("odd"), await post("closed")];
-      await w.threadVerb(m.ctx, a, closed.id, "cancel");
-      // Back to just before 0013, with each people file's id written a different way.
-      await m.sql`drop index threads_run_for`;
-      await m.sql`alter table threads drop column run_for, drop column run_mode, drop column run_at, drop column run_by`;
-      await m.sql`alter table claims drop column staged`;
-      await m.sql`delete from schema_migrations where name = '0013_run_for.sql'`;
-      const ids = { ada: m.snap.byHandle.get("ada")!, claude: m.snap.byHandle.get("claude")!, codex: m.snap.byHandle.get("codex")! };
-      const files = { ...m.snap.files };
-      const setId = (handle: string, line: string) => (files[`people/members/${handle}.yaml`] = files[`people/members/${handle}.yaml`]!.replace(/^id:.*$/m, line));
-      setId("ada", `id: ${ids.ada}`);
-      setId("claude", `id: '${ids.claude}'`);
-      setId("codex", `id: "${ids.codex}"`);
-      files["people/members/odd.yaml"] = "id: mb_01notamember0000000000000\nname: Odd\nkind: agent\n";
-      await m.sql`update config_revisions r set files = ${m.sql.json(files as never)} from config_active a where r.id = a.revision_id`;
-      const to = (th: { id: string }, handle: string) => m.sql`update threads set dispatch_to = ${handle} where id = ${th.id}`;
-      await to(bare, "ada");
-      await to(single, "claude");
-      await to(double, "codex");
-      await to(ghost, "ghost");
-      await to(odd, "odd");
-      await to(closed, "claude");
-      await migrate(m.sql);
-      const rows = await m.sql<{ id: string; run_for: string | null; run_mode: string | null; dispatch_to: string | null }[]>`
-        select id, run_for, run_mode, dispatch_to from threads where id = any(${[bare.id, single.id, double.id, ghost.id, odd.id, closed.id]})`;
-      const row = (th: { id: string }) => rows.find((r) => r.id === th.id)!;
-      expect(row(bare)).toMatchObject({ run_for: ids.ada, run_mode: "next", dispatch_to: null });
-      expect(row(single)).toMatchObject({ run_for: ids.claude, run_mode: "next", dispatch_to: null });
-      expect(row(double)).toMatchObject({ run_for: ids.codex, run_mode: "next", dispatch_to: null });
-      expect(row(ghost)).toMatchObject({ run_for: null, dispatch_to: null }); // the member is gone
-      expect(row(odd)).toMatchObject({ run_for: null, dispatch_to: "odd" }); // unresolved: kept for an admin
-      expect(row(closed)).toMatchObject({ run_for: null, dispatch_to: null });
-    } finally {
-      await m.close();
-    }
   });
 });

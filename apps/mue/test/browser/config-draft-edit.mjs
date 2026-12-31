@@ -275,7 +275,9 @@ async function main() {
         const save = s.page.getByRole("button", { name: "Save draft" });
         const box = (p) => s.page.locator(`textarea[data-path="${p}"]`);
         const labelOf = (p) => textIn(s.page.locator("label", { has: box(p) }));
-        const addPath = async (p) => { await add.fill(p); await add.press("Enter"); await box(p).waitFor({ timeout: 10000 }).catch(() => {}); };
+        // The page moves the focus to a file it opened a frame later: a key pressed before that would go there.
+        const opened = (p) => s.page.locator(`textarea[data-path="${p}"]:focus`).waitFor({ timeout: 10000 }).catch(() => {});
+        const addPath = async (p) => { await add.fill(p); await add.press("Enter"); await opened(p); };
 
         await addPath(BASE_FILE);
         check("an existing ops file starts from its current text", (await box(BASE_FILE).inputValue().catch(() => null)) === "base text\n");
@@ -284,6 +286,7 @@ async function main() {
         check("an untouched existing file is no change: Save waits", await save.isDisabled());
         await s.page.getByRole("button", { name: `Delete ${BASE_FILE}`, exact: true }).click();
         await s.page.getByRole("button", { name: `Restore ${BASE_FILE}`, exact: true }).click();
+        await opened(BASE_FILE);
         check("Delete then Restore brings its text back", (await box(BASE_FILE).inputValue().catch(() => null)) === "base text\n");
 
         await addPath(CH_OLD);

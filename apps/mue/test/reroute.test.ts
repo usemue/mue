@@ -1,13 +1,13 @@
 // Channel reroutes (ADR 0023): `mue reroute` sends one channel's work to other agents, on another run and prompt, until it
 // is lifted; exits and schedules stay. Who may, what is refused, what moves and what finishes as it is, how it sits on
-// configuration changes, what `why`, the pages and the claims say, and the rollback.
+// configuration changes, and what `why`, the pages and the claims say.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { Actor } from "../src/domain/access.ts";
-import { ConfigError, compile, type Files } from "../src/domain/config.ts";
+import { ConfigError, compile } from "../src/domain/config.ts";
 import { Problem } from "../src/domain/problem.ts";
 import { configOf } from "../src/domain/reroute.ts";
 import { agentSession, authenticate, createSession } from "../src/server/auth.ts";
-import { active, createDraft, dropReroutes, dropRunOverrides, mergeDraft, snapshotFor } from "../src/server/config.ts";
+import { active, createDraft, mergeDraft, snapshotFor } from "../src/server/config.ts";
 import * as content from "../src/server/content.ts";
 import * as email from "../src/server/email.ts";
 import { buildApp } from "../src/server/http.ts";
@@ -746,29 +746,4 @@ describe("the pages, the routes and the CLI", () => {
       server.stop(true);
     }
   }, 30_000); // starts the CLI many times
-});
-
-describe("putting an older server back", () => {
-  for (const [name, drop] of [["drop-reroutes", dropReroutes], ["drop-run-overrides", dropRunOverrides]] as const) {
-    test(`${name} lifts them all, puts every thread back on its channel's run, and takes the key out of every revision`, async () => {
-      const [ready, held, failed] = [await post("yard/build"), await post("yard/build"), await post("yard/build")];
-      await to("yard/build", { run: run(SOL), agents: ["sol-a"], max_concurrent: 5 });
-      await claimBy("sol-a", held);
-      await w.report(env.ctx, id("sol-a"), (await claimBy("sol-a", failed)).claim, { outcome: "host_terminating" });
-      await env.sql`update threads set state = 'failed' where id = ${failed}`;
-      const files = env.snap.files;
-      const r = await drop(env.ctx);
-      expect(r.revisions).toBeGreaterThan(0);
-      for (const th of [ready, held, failed]) expect(await row(th)).toMatchObject({ run_key: CLAUDE, run_workspace: "monorepo" });
-      expect(await env.sql`select 1 from config_revisions where files::text ~ 'n  reroute: lead'`).toHaveLength(0);
-      expect(await env.sql`select reroutes from config_active`).toEqual([{ reroutes: null }] as never);
-      expect(await env.sql`select 1 from channel_slots where channel_id = 'ch_rrbuild' and not retired`).toHaveLength(0);
-      expect((await drop(env.ctx)).revisions).toBe(0);
-      // Back on the newer server: the configuration is merged again.
-      env.ctx.snapshots.clear();
-      const cur = (await active(env.ctx)).files, restore: Files = {};
-      for (const [p, text] of Object.entries(files)) if (cur[p] !== text) restore[p] = text;
-      await apply(restore);
-    });
-  }
 });

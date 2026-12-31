@@ -1,14 +1,12 @@
 // Run overrides (ADR 0023): `mue override` puts another whole run on a thread, or on a lineage's later steps, judged in
 // each channel; `overflow` agents are reached by an override alone; `ops.run_override: deny` keeps them out; a lead's
-// `lead_run` and a template's `run`; what `why` says; the rollback.
+// `lead_run` and a template's `run`; what `why` says.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { parse } from "yaml";
 import { can, type Actor } from "../src/domain/access.ts";
 import { compile, ConfigError, type Files } from "../src/domain/config.ts";
 import { Problem } from "../src/domain/problem.ts";
-import { droppedOverrides } from "../src/domain/run-adapters.ts";
 import { agentSession, authenticate, createSession } from "../src/server/auth.ts";
-import { active, createDraft, dropRunOverrides, mergeDraft, snapshotFor } from "../src/server/config.ts";
+import { active, createDraft, mergeDraft } from "../src/server/config.ts";
 import * as content from "../src/server/content.ts";
 import { buildApp } from "../src/server/http.ts";
 import { actInWake } from "../src/server/leadlane.ts";
@@ -644,38 +642,5 @@ describe("a lead's run", () => {
     expect((await content.getProject(env.ctx, ada, child.slug)).lead_run.effective).toMatchObject({ key: CLAUDE, layer: "project" });
     const e = await refusal(content.editProject(env.ctx, ada, "neon-1", { set: { lead_run: null } }));
     expect(e?.message).toContain("(lead_run) is fixed");
-  });
-});
-
-describe("putting an older server back", () => {
-  test("the keys come out of a file with the rest of it kept, or the file is named", () => {
-    const file = "# top\naccess:\n  grants:\n    work: [member:a] # who\n    overflow: [member:b]\nops:\n  run_override: deny\n  dispatch: auto\n";
-    const out = droppedOverrides({ "channels/a/channel.yaml": file, "channels/_b.yaml": "ops: { run_override: deny }\n", "policies/leads/x.md": "---\ntitle: X # t\nrun: { adapter: t3code, provider: a, model: m }\n---\nrun: kept\n", "channels/c/channel.yaml": "title: C\n", "docs/x.md": "overflow" });
-    expect(Object.keys(out).sort()).toEqual(["channels/_b.yaml", "channels/a/channel.yaml", "policies/leads/x.md"]);
-    expect(parse(out["channels/a/channel.yaml"]!)).toEqual({ access: { grants: { work: ["member:a"] } }, ops: { dispatch: "auto" } });
-    expect(out["channels/a/channel.yaml"]).toContain("# who");
-    expect(out["policies/leads/x.md"]).toBe("---\ntitle: X # t\n---\nrun: kept\n");
-    expect(() => droppedOverrides({ "channels/a/channel.yaml": "access:\n  grants:\n    overflow: &o [member:b]\n    work: *o\n" })).toThrow("channels/a/channel.yaml: ");
-  });
-
-  test("every override ends, every stored revision loses the keys, and pins stay", async () => {
-    const th = await post("shop/build"), pinned = (await env.sql<{ config_rev: string }[]>`select config_rev from threads where id = ${th}`)[0]!.config_rev;
-    await set(th, NEON, true);
-    // Any the older server could start: a claimed thread it requeues, a finished one it retries.
-    const [held, failed] = [await join(th, "shop/build"), await join(th, "shop/build")];
-    for (const x of [held, failed]) await set(x, NEON);
-    await claimBy("neon-a", held);
-    await fail(failed);
-    const was = await row(failed);
-    const r = await dropRunOverrides(env.ctx);
-    expect(await row(held)).toMatchObject({ state: "claimed", run_key: CLAUDE, run_override: null });
-    expect(await row(failed)).toMatchObject({ state: "failed", run_key: CLAUDE, run_override: null, updated_at: was.updated_at });
-    expect(r.revisions).toBeGreaterThan(0);
-    expect(await row(th)).toMatchObject({ run_key: CLAUDE, run_override: null });
-    expect(await env.sql`select 1 from lineages where run_override is not null union all select 1 from threads where run_override is not null`).toHaveLength(0);
-    for (const x of await env.sql<{ files: Files }[]>`select files from config_revisions`) expect(droppedOverrides(x.files)).toEqual({});
-    env.ctx.snapshots.clear();
-    expect((await snapshotFor(env.ctx, pinned)).channels.get("ch_ovbuild")!.grants.overflow).toEqual([]);
-    expect(await dropRunOverrides(env.ctx)).toEqual({ revisions: 0, threads: 0 });
   });
 });

@@ -2,8 +2,9 @@
 // sub-channels, prompts, scripts and bases, goes to the new place, and every reference the move would break is
 // written again (channel files, installation, teams, telemetry policies' `issues_channel` and the email routing table). Channel IDs do not change, so threads, schedules and hidden lists stay attached. Pure: the server runs
 // it on the whole active configuration (`channels.move`); the flow canvas only uses `movedPath` for its preview.
-import { parse, type Document } from "yaml";
+import type { Document } from "yaml";
 import { dirname, joinPath } from "./config.ts";
+import { parse } from "./config-yaml.ts";
 import { edit, relativeChannel, unpadLists } from "./yaml-edit.ts";
 
 export interface Moved {

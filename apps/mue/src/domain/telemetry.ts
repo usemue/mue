@@ -1,12 +1,12 @@
 // Telemetry policies (ADR 0018, D11): `telemetry/<slug>.yaml` compiled onto `defaultPolicy`. Pure: no database, no clock.
-import { parse as parseYaml } from "yaml";
 import { decode, TelemetryFile } from "../schema/config.ts";
 import { defaultPolicy, type TelemetryPolicy } from "../telemetry/protocol.ts";
 import { resolveChannelRef, type Snapshot } from "./config.ts";
+import { parse as parseYaml, type Borrowed } from "./config-yaml.ts";
 
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
 
-export function compileTelemetry(files: Record<string, string>, snap: Pick<Snapshot, "channels" | "byPath">, invalid: { path: string; message: string }[]): Map<string, TelemetryPolicy> {
+export function compileTelemetry(files: Record<string, string>, snap: Pick<Snapshot, "channels" | "byPath">, invalid: { path: string; message: string }[], borrowed: Borrowed | undefined): Map<string, TelemetryPolicy> {
   const out = new Map<string, TelemetryPolicy>();
   for (const file of Object.keys(files).sort()) {
     if (!file.startsWith("telemetry/")) continue;
@@ -18,7 +18,7 @@ export function compileTelemetry(files: Record<string, string>, snap: Pick<Snaps
     }
     let f: TelemetryFile;
     try {
-      f = decode(TelemetryFile, parseYaml(files[file]!) ?? {});
+      f = decode(TelemetryFile, parseYaml(files[file]!, borrowed) ?? {});
     } catch (e) {
       bad(e instanceof Error ? e.message.replace(/^SchemaError\(|\)$/g, "") : String(e));
       continue;

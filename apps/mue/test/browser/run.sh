@@ -15,7 +15,7 @@
 # is never written. Other MUE_* variables pass through to the suite.
 set -euo pipefail
 
-suite=${1:?usage: test/browser/run.sh <project-page|lead-conversation|lead-templates|docs-workspace|live-refetch|rolodex>}
+suite=${1:?usage: test/browser/run.sh <suite>, the name of a .mjs file beside it}
 cd "$(dirname "$0")/../.."
 [ -f "test/browser/$suite.mjs" ] || { echo "no suite test/browser/$suite.mjs" >&2; exit 2; }
 [ -f dist/web/index.html ] || { echo "no UI in dist/web: build it first" >&2; exit 2; }

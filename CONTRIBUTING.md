@@ -49,6 +49,12 @@ bun run check                        # typecheck and tests
 
 - `bun run check` starts throwaway Postgres clusters and never touches a Mue you run. It does not work as `root`,
   because Postgres does not.
+- In `apps/mue`, `bun run check:slow` runs the tests that `check` leaves out: live previews, a memory soak and Postgres
+  clusters. Run it when you change those. A test that guards access, a secret or isolation belongs in `check`; if it is
+  too slow for that, give the rule a short test there too.
+- `bun run check` fails on a test over 2 s: make it faster, or give the reason in
+  [slow-tests.txt](apps/mue/test/slow-tests.txt). One that is over runs again on its own, and only that time counts, so a
+  test that is slow because of what its file did before it is not reported.
 - One test file: `cd apps/mue && bun test test/experiments.test.ts`.
 - Something to click on: `apps/mue/scripts/preview.sh` starts a throwaway Mue with demo data and the web app from
   source. `bun run dev` in `apps/mue` uses your own `~/.mue`.

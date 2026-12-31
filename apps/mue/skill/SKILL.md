@@ -21,9 +21,11 @@ mue channels    # channels you can see, with open counts
 
 - The server and token live in `~/.config/mue/config.json`. Check it is the installation the user
   means: a `https://mue.example.com/...` link is only reachable if the CLI is logged in to that server.
-- Another installation needs `mue login --server <url> --ticket <ticket>` with a single-use ticket
-  from an admin. Login overwrites the saved one: set `MUE_CONFIG_DIR` to keep both. Do not pass
-  `--server` to other verbs to reach a different installation; it sends the saved token there.
+- Another installation needs `mue login --server <url>`. It prints a link: give it to the person whose account it
+  is, they confirm in a browser on any device and tell you the code, then run `mue login --code <code>` within
+  10 minutes. Or use a single-use ticket from an admin (`--ticket <ticket>`). Login overwrites the saved one: set
+  `MUE_CONFIG_DIR` to keep both. Do not pass `--server` to other verbs to reach a different installation; it
+  sends the saved token there.
 - If `MUE_CLAIM_TOKEN_FILE` is set you are an agent working a claim: never log in or switch tokens.
 - Tickets and tokens never go in messages, threads or commits.
 - If `mue` warns on stderr that the CLI or this skill is behind the server, do what it names:
@@ -297,10 +299,16 @@ mue config                             # active revision and its files
 mue config-show <path>
 mue config-export --dir mue-config     # then edit files locally
 mue config-import mue-config --title "..."   # creates a draft of what changed
+mue environment export <name> --dir <dir>    # one of environments/<name>/ and its hash (ADR 0029)
 mue draft-show <draft>
 mue draft-merge <draft>                # admins; otherwise: mue draft-propose <draft>
 mue move <channel> --parent <channel>  # a draft moving it with its sub-channels (--parent / for the top level)
 ```
+
+A changed YAML file is at most 256 KB, and those of one draft 1 MB together (`config_invalid`): split a larger import.
+One file has at most 2,000 anchors and 1,000 aliases, and an anchor's value may stand at most 100 times in it. An alias
+within an aliased value counts again each time that value is used. Lists and maps nest at most 20 deep, and a map's key
+is text, never a list, a map or a date. At most 10 bases extend one another, and a path is at most 500 characters.
 
 Merging a draft changes live work for everyone: show the diff and confirm with the user first.
 The same goes for `cancel --cascade`, `remove`, `suspend`, `kill`, `secret-reveal` and `secret-delete`.

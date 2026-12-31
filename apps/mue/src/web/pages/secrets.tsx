@@ -29,7 +29,7 @@ export interface SecretRow {
   version: number | null;
   set_at: string | null;
   grants: { use?: string[]; reveal?: string[]; edit?: string[] };
-  /** What in Mue itself uses it (databases, email, Slack); null when the viewer is not told (not an admin). */
+  /** What in Mue itself uses it (databases, email, Slack, sign-in); null when the viewer is not told (not an admin). */
   connections: string[] | null;
   can: { set: boolean; reveal: boolean; audit: boolean };
 }
@@ -39,6 +39,8 @@ const GRANTS = [
   ["reveal", "Reveal", "May read the value here or with mue secret-reveal."],
   ["edit", "Edit", "May set or rotate the value (admins always may)."],
 ] as const;
+/** What may be held of a secret only Mue itself uses. */
+const SERVER_GRANTS = GRANTS.filter(([g]) => g === "edit");
 
 /** secrets.yaml is an installation administrator's to change, and only they may read it. */
 export const mayDefineSecrets = () => ["owner", "admin"].includes(me()?.role ?? "");
@@ -63,7 +65,7 @@ const PROPOSED = "Proposed: admins see it in Needs me.";
 const KEPT = "Runs were or may have been given it, so Mue keeps it encrypted for one use: to redact it from what they write.";
 /** What clearing a value does to Mue's own connections: named when the viewer is told which they are. */
 const breaks = (s: SecretRow) =>
-  s.connections === null ? "If a database, email or Slack connection uses it, that connection can stop working."
+  s.connections === null ? "If a database, email, Slack or sign-in connection uses it, that connection can stop working."
   : s.connections.length ? `Connections that use it can stop working: ${s.connections.join(", ")}.` : "";
 const withWarnings = (text: string, warnings: string[]) => [text, ...warnings.map((w) => `Warning: ${w}`)].join(" ");
 
@@ -189,6 +191,13 @@ export function SecretForm(props: { name?: string; onDone: (name: string, text: 
           <label>Name<input required autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="factory-api-key" readOnly={locked()} value={name()} onInput={(e) => { setName(e.currentTarget.value); setStored(null); setChoice(""); }} /></label>
         </Show>
         <label>Description <span class="muted small">(optional)</span><input placeholder="What it opens, and where to get a new one" readOnly={locked()} value={def().description} onInput={(e) => patch({ description: e.currentTarget.value })} /></label>
+        <fieldset class="secret-delivery" disabled={locked()}>
+          <legend>Used by</legend>
+          <label class="check"><input type="checkbox" checked={def().server} onChange={(e) => patch(e.currentTarget.checked
+            ? { server: true, agent_visible: false, script_env: false, grants: { ...def().grants, use: [], reveal: [] } } : { server: false })} /> Only Mue itself</label>
+          <p class="muted small">For what Mue alone needs, such as a sign-in provider's client secret: while this is on, no run gets it and nobody can reveal it (<code>delivery: server</code>). An administrator can turn it off.</p>
+        </fieldset>
+        <Show when={!def().server}>
         <label>Environment variable<input class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="FACTORY_API_KEY" readOnly={locked()} value={variable()} onInput={(e) => patch({ var: e.currentTarget.value })} /></label>
         <fieldset class="secret-delivery" disabled={locked()}>
           <legend>Delivered in the environment (<code>env</code>) to</legend>
@@ -196,9 +205,10 @@ export function SecretForm(props: { name?: string; onDone: (name: string, text: 
           <label class="check"><input type="checkbox" checked={def().script_env} onChange={(e) => patch({ script_env: e.currentTarget.checked })} /> Code steps</label>
           <p class="muted small">A run also needs its agent to hold Use and Reveal below, and its channel to name the secret in <code>access.secrets</code> and <code>process.secrets</code>.</p>
         </fieldset>
+        </Show>
         <h3 class="section-heading">Who holds it</h3>
         <div class="secret-grants">
-          <For each={GRANTS}>{([g, label, help]) => <GrantEditor label={label} help={help} held={def().grants[g]} people={known()} disabled={locked()} onChange={(held) => patch({ grants: { ...def().grants, [g]: held } })} />}</For>
+          <For each={def().server ? SERVER_GRANTS : GRANTS}>{([g, label, help]) => <GrantEditor label={label} help={help} held={def().grants[g]} people={known()} disabled={locked()} onChange={(held) => patch({ grants: { ...def().grants, [g]: held } })} />}</For>
         </div>
         <Show when={known.error()}><p class="error small" role="alert">Teams and members did not load: {problemText(known.error())}</p></Show>
         <Show when={!editing}>
@@ -420,13 +430,15 @@ export function SecretPanel(props: { secret: SecretRow; onChanged: () => void; o
       <Show when={props.secret.description}><p>{props.secret.description}</p></Show>
       <dl class="secret-facts">
         <div><dt class="muted small">Value</dt><dd>{props.secret.set ? <>v{props.secret.version}<Show when={props.secret.set_at}>{(at) => <> · set <time dateTime={at()} title={new Date(at()).toLocaleString()}>{agoText(at())}</time></>}</Show></> : <span class="pill warn">Not set</span>}</dd></div>
+        <Show when={props.secret.delivery !== "server"} fallback={<div><dt class="muted small">Delivered to</dt><dd>no run: only Mue itself uses it <span class="muted small">(server)</span></dd></div>}>
         <div><dt class="muted small">Delivered as</dt><dd><code>${props.secret.var}</code> <span class="muted small">({props.secret.delivery})</span></dd></div>
         <div><dt class="muted small">Delivered to</dt><dd>{[props.secret.agent_visible && "agents' runs", props.secret.script_env && "code steps"].filter(Boolean).join(" and ") || "no run"}</dd></div>
+        </Show>
       </dl>
 
       <h3 class="section-heading">Who holds it</h3>
       <div class="secret-grants" role="table" aria-label={`Grants on ${props.secret.name}`}>
-        <For each={GRANTS}>{([g, label, help]) => (
+        <For each={props.secret.delivery === "server" ? SERVER_GRANTS : GRANTS}>{([g, label, help]) => (
           <div class="secret-grant" role="row">
             <div role="rowheader"><span class="strong">{label}</span><div class="muted small">{help}</div></div>
             <div role="cell" class="chips">

@@ -1,6 +1,7 @@
 // Secrets: definitions in configuration, values encrypted in Postgres.
 // use / reveal / edit are independent grants. Env delivery, sealed to the owning host
-// of a live claim; an agent receives a value only when the secret allows it (agent_visible).
+// of a live claim; an agent receives a value only when the secret allows it (agent_visible). Server delivery: Mue's own
+// use alone (`serverSecret`); it has no use or reveal grant, so nobody reads it back.
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { adminActor, adminInOwnSession, matches, ownSession, type Actor } from "../domain/access.ts";
@@ -24,6 +25,23 @@ function installationKey(ctx: Ctx): Buffer {
 /** A key for one purpose derived from the installation key (HKDF-SHA256, `info` names the purpose): no new secret to keep. */
 export function derivedKey(ctx: Ctx, info: string): Uint8Array {
   return new Uint8Array(hkdfSync("sha256", installationKey(ctx), new Uint8Array(0), info, 32));
+}
+
+/** `plain` sealed under a derived key for one use of it (`aad`), as one piece of text for a cookie or a column. */
+export function sealText(key: Uint8Array, plain: string, aad: string): string {
+  const { body, nonce } = seal(Buffer.from(key), Buffer.from(plain), aad);
+  return Buffer.concat([nonce, body]).toString("base64url");
+}
+
+/** What `sealText` sealed, or null when it is not that, was changed, or was sealed for something else. */
+export function openText(key: Uint8Array, sealed: string, aad: string): string | null {
+  const raw = Buffer.from(sealed, "base64url");
+  if (raw.length < 28) return null;
+  try {
+    return open(Buffer.from(key), raw.subarray(12), raw.subarray(0, 12), aad).toString();
+  } catch {
+    return null;
+  }
 }
 
 function seal(key: Buffer, plain: Buffer, aad: string) {
@@ -87,6 +105,7 @@ function connectionsOf(snap: Snapshot, name: string): string[] {
   return [
     ...[...snap.databases.values()].filter((d) => [d.adminSecret, d.login?.secret, ...d.roles.map((r) => r.login?.secret)].includes(name)).map((d) => `database ${d.name}`),
     ...(snap.email?.secret === name ? ["email"] : []),
+    ...[...snap.sso.values()].filter((p) => p.client_secret === name).map((p) => `sign-in with ${p.id}`),
     ...[...snap.runners.values()].filter((r) => r.secret === name).map((r) => `runner ${r.name}`),
     ...[...snap.connectors.values()].flatMap((c) => [
       ...(c.config_token === name ? [`${c.name} configuration token`] : []),
@@ -336,6 +355,7 @@ export async function deliverSecrets(ctx: Ctx, hostId: string, claimId: string) 
   for (const name of requested) {
     const def = snap.secrets.get(name);
     const why = !def ? "undefined"
+      : def.delivery === "server" ? "the server's own (delivery: server)"
       : off ? "member suspended"
       // Scripts parse untrusted payloads with their own keys (webhook HMAC); model agents on untrusted input get none.
       : c.trust === "untrusted" && c.kind !== "script" ? "untrusted thread"

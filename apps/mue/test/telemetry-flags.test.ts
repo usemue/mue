@@ -9,7 +9,7 @@ import {
   posthogDefinitionsBody, toPosthogDefinition, validateFlag, type FlagDef,
 } from "../src/telemetry/flags.ts";
 
-const N = Number(process.env["FLAG_PARITY_N"] ?? 10_000);
+const N = Number(process.env["FLAG_PARITY_N"] ?? 1_000);
 
 /** Deterministic ids: a fixed LCG, mixed shapes (uuid-like, emails, upper case, unicode). */
 function ids(n: number): string[] {

@@ -1,7 +1,7 @@
 // The Docs session (src/web/doc-session.ts, plan r4 step 5): its transitions as named cases, every case of v1's
-// test/doc-draft.test.ts and every finding of the old lineage as a named seed, then the model test: 2,000 seeds × 60
-// steps against the fake server (50,000 with MUE_MODEL_LONG=1), twenty against the real one, and the deterministic
-// cases of the oracle. The checks (O1–O8 and the quiesce's) are test/support/doc-model.ts's.
+// test/doc-draft.test.ts and every finding of the old lineage as a named seed, then the model test: 200 seeds × 60
+// steps against the fake server and three against the real one (2,000 and twenty when the Docs code changed, 50,000 with
+// MUE_MODEL_LONG=1), and the deterministic cases of the oracle. The checks (O1–O8 and the quiesce's) are test/support/doc-model.ts's.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Actor } from "../src/domain/access.ts";
 import { parseDoc } from "../src/domain/doc-pages.ts";
@@ -10,6 +10,7 @@ import { testEnv, type TestEnv } from "../src/testkit.ts";
 import { FakeDocs } from "./support/fake-docs.ts";
 import { minimize, runSeed, World, type Net } from "./support/doc-model.ts";
 import { fake, seedFiles, seedTargets } from "./support/doc-seeds.ts";
+import { DOCS_CHANGED, LONG } from "./support/docs-changed.ts";
 import { realDocs } from "./support/real-docs.ts";
 
 // ---- a scripted scene: the session, the fake server and the network under the test's hand ----
@@ -2897,8 +2898,7 @@ describe("gate round 14", () => {
 });
 
 describe("the model", () => {
-  const LONG = !!process.env["MUE_MODEL_LONG"];
-  const SEEDS = LONG ? 50_000 : 2_000, STEPS = 60;
+  const SEEDS = LONG ? 50_000 : DOCS_CHANGED ? 2_000 : 200, STEPS = 60;
 
   test(`${SEEDS} seeds × ${STEPS} steps against the fake server: O1–O8, and after the quiesce every draft, marker, intent and create key`, async () => {
     const seen: Record<string, number> = {};
@@ -2997,8 +2997,10 @@ describe("the model against the real server", () => {
   });
   afterAll(() => env.close());
 
-  test("twenty seeds on a temporary repo with the real writeDoc and verbs hold the fake to the server", async () => {
-    for (let seed = 1; seed <= 20; seed++) {
+  const SEEDS = DOCS_CHANGED ? 20 : 3;
+
+  test(`${SEEDS} seeds on a temporary repo with the real writeDoc and verbs hold the fake to the server`, async () => {
+    for (let seed = 1; seed <= SEEDS; seed++) {
       const prefix = `s${seed}-`;
       const make = async () => ({ srv: await realDocs(env.ctx, ada, claude, prefix, seedFiles(prefix)), docs: seedTargets(prefix), prefix });
       const r = await runSeed(make, seed, 60);

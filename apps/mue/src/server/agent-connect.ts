@@ -3,12 +3,12 @@
 // the link signed in to Mue, sees which machine it is, chooses the model and workspace, and approves. The machine then
 // trades its secret, once, for its wrapper's session: the one a host ticket gives, and nothing more.
 import { ownAgentOf, ownSession, refuse, type Actor } from "../domain/access.ts";
-import { newId, randomToken, sha256 } from "../domain/ids.ts";
+import { newId, randomToken, readableCode, sha256 } from "../domain/ids.ts";
 import { conflict, invalid, Problem } from "../domain/problem.ts";
 import { isAdvertRun, isRunName, runKeysFor } from "../domain/run-key.ts";
 import type { LeadRun } from "../domain/runs.ts";
 import { mintSession } from "./auth.ts";
-import { active, stillActs } from "./config.ts";
+import { active, stillActs, stillEnabled } from "./config.ts";
 import type { Ctx } from "./context.ts";
 import { tx } from "./db.ts";
 import { emit } from "./events.ts";
@@ -23,13 +23,7 @@ const PER_CLIENT = 20;
 const IN_ALL = 500;
 const MAX_KEYS = 2_000;
 const MAX_WORKSPACES = 500;
-/** No letters or digits that look alike. */
-const CHECK_LETTERS = "ACDEFGHJKLMNPQRTUVWXY34679";
-
-const checkCode = () => {
-  const c = [...crypto.getRandomValues(new Uint32Array(4))].map((n) => CHECK_LETTERS[n % CHECK_LETTERS.length]);
-  return `${c[0]}${c[1]}-${c[2]}${c[3]}`;
-};
+const checkCode = () => readableCode(4).replace(/^../, "$&-");
 const gone = () => new Problem(404, "connect_gone", "this request was used or is older than 15 minutes: run mue host connect again", { ui: "This link was already used or is older than 15 minutes. Ask your agent for a new one." });
 const bad = (path: string, message: string) => invalid("bad_field", `${path}: ${message}`, { invalid: [{ path, message }] });
 
@@ -122,6 +116,7 @@ export async function answerConnect(ctx: Ctx, actor: Actor, input: { code: strin
   const agent = await ensureOwnAgent(ctx, actor);
   await tx(ctx.sql, async (t) => {
     await stillActs(ctx, t, actor);
+    await stillEnabled(t, actor.memberId, agent.id);
     // The machine has the whole time again from here to collect.
     const [ok] = await t`update agent_connects set approved_by = ${actor.memberId}, agent_id = ${agent.id}, run = ${t.json(run as never)}, expires_at = now() + ${`${MINUTES} minutes`}::interval
                          where id = ${r.id} and expires_at > now() and approved_by is null and refused_at is null returning 1`;
@@ -143,12 +138,12 @@ export async function collectConnect(ctx: Ctx, secret: string, device: string | 
   if (!r.approved_by) return { state: "waiting" };
   const done = await tx(ctx.sql, async (t) => {
     const snap = await active(ctx, t, true);
+    // Judged now, not when it was approved: neither of them suspended since, and still that person's own agent.
+    await stillEnabled(t, r.approved_by!, r.agent_id!);
+    const agent = ownAgentOf(snap, r.approved_by!);
+    if (agent?.id !== r.agent_id) throw conflict("own_agent_suspended", "the agent this machine was approved for is suspended or gone");
     const [ok] = await t`update agent_connects set collected_at = now() where id = ${r.id} and collected_at is null and expires_at > now() returning 1`;
     if (!ok) throw gone();
-    // Judged now, not when it was approved: still that person's own agent, and neither of them suspended since.
-    const agent = ownAgentOf(snap, r.approved_by!);
-    const live = await t`select id from members where id = any(${[r.approved_by!, r.agent_id!]}) and disabled_at is null order by id for share`;
-    if (agent?.id !== r.agent_id || live.length !== 2) throw conflict("own_agent_suspended", "the agent this machine was approved for is suspended or gone");
     const token = await mintSession(ctx, t, { memberId: agent.id, kind: "host", device, purpose: "connect" });
     await keepRun(t, r.approved_by!, agent.id, r.run!);
     return { state: "connected" as const, token, member_id: agent.id, handle: agent.handle };

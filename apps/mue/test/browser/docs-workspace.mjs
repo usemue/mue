@@ -295,9 +295,23 @@ async function bRows(page, width) {
     await page.locator(".doc-canvas p", { hasText: "Before." }).click();
     await page.keyboard.press("End");
     await page.keyboard.type(" Unsaved when it went.");
-    // Another writer deletes it before the autosave: leaving flushes, the save is refused, the Shell says so.
-    await api("DELETE", `/v1/docs/file?path=${encodeURIComponent(path)}&base_rev=r${d.rev}`);
-    await page.goBack();
+    // Another writer deletes it: leaving flushes, the save is refused, the Shell says so. The page's reads and saves are
+    // held from before the deletion until it has left: a read that told it first would make the leave ask to discard the
+    // text, and an autosave refused first would too.
+    const reads = await holdAll(page, "GET", "/v1/docs/document"), saves = await holdAll(page, "PUT", "/v1/docs/file");
+    let refused;
+    try {
+      await api("DELETE", `/v1/docs/file?path=${encodeURIComponent(path)}&base_rev=r${d.rev}`);
+      await page.goBack();
+      await page.locator(".docs-page.mode-library").waitFor({ timeout: 15000 });
+      refused = page.waitForResponse((r) => r.request().method() === "PUT" && new URL(r.url()).pathname === "/v1/docs/file", { timeout: 15000 }).catch(() => null);
+    } finally {
+      await saves.release();
+      await reads.release();
+    }
+    // The banner also shows while the save is in flight, so it is checked once the save is answered.
+    const r = await refused;
+    check("the save is refused (409)", r?.status() === 409, r?.status());
     check("the Shell names what was not saved", await page.locator(".docs-unsaved", { hasText: "Leave fails" }).waitFor({ timeout: 15000 }).then(() => true, () => false));
   }
 
@@ -519,7 +533,8 @@ async function matrix(browser) {
       check("the title is read-only", (await page.locator("input.doc-title").getAttribute("readonly")) !== null);
       check("no tag can be added", !(await page.locator("button.add-tag").isVisible()));
       h.release();
-      check("the operation answers and the lock goes", await until(async () => (await page.locator(".docs-workspace-root").getAttribute("data-lock").catch(() => "")) !== "sent"));
+      // A deleted document takes the root with it: no wait for it to come back.
+      check("the operation answers and the lock goes", await until(async () => (await page.locator(".docs-workspace-root").getAttribute("data-lock", { timeout: 500 }).catch(() => "")) !== "sent"));
       check("no page errors", !errors.length, errors);
     } catch (e) {
       check("ran", false, String(e).slice(0, 300));

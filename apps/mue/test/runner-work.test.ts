@@ -1,7 +1,7 @@
 // Channel work on cloud runners (ADR 0028): the loop that drives work claims, against a fake Factory, on a real database, with
 // this repository's own `mue` as the agent's. Nothing here calls a vendor.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Actor } from "../src/domain/access.ts";
 import { compile } from "../src/domain/config.ts";
@@ -13,8 +13,8 @@ import { buildApp } from "../src/server/http.ts";
 import { why } from "../src/server/ops.ts";
 import { offeredKeys, offeringAdverts, overrideRun } from "../src/server/override.ts";
 import { liftReroute, rerouteOptions, setReroute } from "../src/server/reroute.ts";
-import { dropBudgets, dropHostedAssistants, dropRunners, dropWork, listRunners, newRunnerKey, redeemWake, switchRunner } from "../src/server/runners/admin.ts";
-import { adapterFor, RunnerLoop } from "../src/server/runners/loop.ts";
+import { listRunners, newRunnerKey, redeemWake, switchRunner } from "../src/server/runners/admin.ts";
+import { RunnerLoop } from "../src/server/runners/loop.ts";
 import { setSecret } from "../src/server/secrets.ts";
 import * as w from "../src/server/work.ts";
 import { testEnv, type TestEnv } from "../src/testkit.ts";
@@ -140,7 +140,7 @@ describe("configuration", () => {
       return ((e as { invalid?: { message: string }[] }).invalid ?? []).map((i) => i.message).join("; ") || String(e);
     }
   };
-  test("a runner's work names its limit per claim; an environment is a cloud run's", () => {
+  test("a runner's work names its limit per claim, and its environments", () => {
     expect(env.snap.runners.get("cloud")).toMatchObject({ work: { capacity: 4, max: null }, environment: "env-1", environments: { droid: "env-1", big: "env-2" } });
     expect(refused(RUNNERS("  work: { budget: { max: 9 } }\n"))).toBe("");
     expect(compile("cf_x", { ...env.snap.files, ...RUNNERS("  work: { budget: { max: 9 } }\n") }).runners.get("cloud")!.work).toEqual({ capacity: 1, max: 9 });
@@ -148,7 +148,6 @@ describe("configuration", () => {
     expect(refused(RUNNERS("  work: { capacity: 0, budget: { max: 9 } }\n"))).toContain("work.capacity is a whole number above 0, or unlimited");
     expect(refused(RUNNERS("  work: { budget: { max: 1.5 } }\n"))).toContain("work.budget.max is a whole number above 0, or unlimited");
     expect(refused(JOBS(`${FACTORY}, environment: big`))).toBe("");
-    expect(refused(JOBS("adapter: t3code, workspace: main, provider: claudeAgent, model: m, environment: big"))).toContain("environment names a cloud runner's (factory, devin), so for adapter t3code leave it out");
   });
 });
 
@@ -291,6 +290,42 @@ describe("a work claim", () => {
     await answer(th, "Sorry, late");
     await run(4);
     expect(heard(await session(th))[0]).toContain("Do the job.");
+  });
+});
+
+describe("a step whose environment has a prepare.sh (ADR 0029)", () => {
+  const FAC = { adapter: "factory", model: "gemini-4-neon", effort: "medium" };
+  test("the agent is asked to run it for each claim, at its pinned revision; another step is told nothing", async () => {
+    expect(heard(await session(await begun()))[0]).not.toContain("prepare.sh");
+    await merge({
+      ...JOBS("adapter: t3code, workspace: main, provider: claudeAgent, model: m, worktree: true, environment: droid"),
+      "environments/droid/environment.yaml": "description: Node\n", "environments/droid/build.sh": "true\n",
+      "environments/droid/prepare.sh": "echo \"STAGE='one two'\" > \"$MUE_ENV_FILE\"\necho \"in $PWD with ${MUE_CLAIM_TOKEN_FILE:-no token}\"\n",
+    });
+    await setReroute(env.ctx, ada, "jobs", { fields: { run: FAC }, reason: "test" });
+    try {
+      const th = await begun(), s = await session(th);
+      await merge({ "environments/droid/prepare.sh": "echo later; exit 1\n" });
+      const told = heard(s)[0]!, command = () => /```sh\n(d=.*)\n```/.exec(heard(s).findLast((t) => t.startsWith("[Mue claim "))!)![1]!;
+      expect(told.indexOf("mue redeem")).toBeLessThan(told.indexOf("prepare this computer"));
+      expect(told.indexOf("prepare this computer")).toBeLessThan(told.indexOf("Do the job."));
+      await signIn(th);
+      // As the agent there would, in its own home: the script this thread is pinned to.
+      const { out } = await mue(th, command());
+      expect(out).toMatch(/^in \S+ with no token\nprepare\.sh: exit 0; variables: \S+\/env\n$/);
+      expect(readFileSync(/variables: (\S+)/.exec(out)![1]!, "utf8")).toBe("STAGE='one two'\n");
+      expect(fac.heard(s).join("\n")).not.toContain("—");
+      await exit(th, "question", { ask: { body: "Which colour?" } });
+      await over(th);
+      await answer(th, "Blue");
+      await run();
+      expect((await session(th)).id).toBe(s.id);
+      const next = heard(s).findLast((t) => t.startsWith("[Mue claim "))!;
+      expect(next).toContain("Blue");
+      expect(next).toContain("prepare this computer");
+    } finally {
+      await liftReroute(env.ctx, ada, "jobs");
+    }
   });
 });
 
@@ -631,6 +666,22 @@ describe("what goes where", () => {
     }
   });
 
+  test("a wrapper's step sent to the cloud keeps its own environment (ADR 0029), which the runner must have by that name", async () => {
+    const T3 = "adapter: t3code, workspace: main, provider: claudeAgent, model: m";
+    const defined = (name: string) => ({ [`environments/${name}/environment.yaml`]: "description: Tools\n", [`environments/${name}/build.sh`]: "true\n" });
+    await merge({ ...defined("big"), ...defined("web"), ...JOBS(`${T3}, environment: big`), ...JOBS(`${T3}, environment: web`, "", undefined, "sites") });
+    const FAC = { adapter: "factory", model: "gemini-4-neon", effort: "medium" };
+    const th = await post("Big"), other = await post("Web", "sites");
+    await overrideRun(env.ctx, ada, th, { run: FAC });
+    await run(3);
+    expect(fac.computers.get((await session(th)).computer)!.environment).toBe("env-2");
+    // The vendor's machine is not one Mue builds: its claim records none.
+    expect({ ...(await env.sql`select environment from claims where thread_id = ${th}`)[0] }).toEqual({ environment: null });
+    expect(await code(overrideRun(env.ctx, ada, other, { run: FAC }))).toBe("run_not_offered");
+    expect(await code(setReroute(env.ctx, ada, "sites", { fields: { run: FAC }, reason: "test" }))).toBe("run_not_offered");
+    await merge(JOBS(`${T3}, environment: web`, "", "work: []", "sites"));
+  });
+
   test("runs_on: owner: a reroute calls no thread stuck that the owner's agent takes there, and one it does not", async () => {
     const OWNED = (more = "", access = "") => ({ "channels/jobs/channel.yaml": JOBS(FACTORY, more, undefined, "jobs", access)["channels/jobs/channel.yaml"]!.replace("access:\n", "ops:\n  runs_on: owner\naccess:\n") });
     const stuck = async () => (await setReroute(env.ctx, ada, "jobs", { fields: { run: PRO }, reason: "", check: true })).stuck;
@@ -646,48 +697,5 @@ describe("what goes where", () => {
     } finally {
       await merge(agent("sup"));
     }
-  });
-});
-
-describe("going back", () => {
-  const all = async () => (await env.sql<{ files: Record<string, string> }[]>`select files from config_revisions`).map((r) => r.files);
-  test("--work ends what runs, and takes both keys out of every revision; leads stay", async () => {
-    await merge(JOBS(`${FACTORY}, environment: big, budget: { max: 5 }`));
-    const th = await begun();
-    expect(await dropWork(env.ctx)).toMatchObject({ ended: 1 });
-    expect(await state(th)).toBe("ready");
-    for (const files of await all()) {
-      expect(files["ops/runners.yaml"] ?? "").not.toContain("work:");
-      expect(files["channels/jobs/channel.yaml"] ?? "").not.toContain("environment:");
-      compile("cf_x", files);
-    }
-    expect((await all()).some((f) => f["channels/jobs/channel.yaml"]?.includes("budget: { max: 5 }"))).toBe(true);
-    env.ctx.snapshots.clear();
-    env.snap = await active(env.ctx);
-    expect(env.snap.runners.get("cloud")!.work).toBeNull();
-  });
-  test("--budgets takes them out too", async () => {
-    await merge({ ...JOBS(`${FACTORY}, environment: big`), ...RUNNERS() });
-    const th = await begun();
-    await dropBudgets(env.ctx);
-    expect(await state(th)).toBe("ready");
-    for (const files of await all()) expect(Object.values(files).join("\n")).not.toMatch(/ {2}work: \{ capacity|environment: big/);
-  });
-
-  const WAYS: Record<string, () => Promise<unknown>> = {
-    "drop-runners --work": () => dropWork(env.ctx), "drop-runners --budgets": () => dropBudgets(env.ctx),
-    "drop-hosted-assistants": () => dropHostedAssistants(env.ctx), "drop-runners": () => dropRunners(env.ctx, adapterFor),
-  };
-  for (const [way, drop] of Object.entries(WAYS)) test(`${way} closes the administrators' notice of a run low on budget`, async () => {
-    await env.sql`update runners set stopped_at = null`; // `--budgets` stops them
-    await merge({ ...JOBS(`${FACTORY}, budget: { max: 10000, warn_at: 8000 }`), ...RUNNERS() });
-    const th = await begun();
-    (await session(th)).credits = 8000;
-    await run(3);
-    expect(await asks(th)).toMatchObject([{ to_id: "admin", answered_at: null }]);
-    await drop();
-    expect((await asks(th))[0]!.answered_at).not.toBeNull();
-    env.ctx.snapshots.clear();
-    env.snap = await active(env.ctx);
   });
 });

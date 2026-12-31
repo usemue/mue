@@ -49,7 +49,7 @@ parent was fixed when it was created.
 
 ## Consequences
 
-- The migration drops `parent_slug`, so an older server cannot run after it. [Several parents](../projects.md#several-parents-deploying-and-going-back) has the deploy
-  order and the way back, which loses nothing: it puts the column back from the first parent and leaves the list in place.
+- The migration drops `parent_slug`, so an older server cannot run after it. [Several parents](../projects.md#several-parents-deploying) has the deploy
+  order.
 - One department's lead can hear from many instances. It still gets at most one digest per `feed_every`, of at most 40
   lead threads and 40 follower changes.

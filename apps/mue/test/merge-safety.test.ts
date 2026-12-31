@@ -7,8 +7,9 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { splitFront } from "../src/domain/doc-pages.ts";
 import { mergeDoc, mergeLines } from "../src/domain/line-merge.ts";
 import { edits, file, rng } from "./support/doc-gen.ts";
+import { DOCS_CHANGED, LONG } from "./support/docs-changed.ts";
 
-const TRIPLES = Number(process.env["MUE_MERGE_TRIPLES"] ?? (process.env["MUE_MODEL_LONG"] ? 50_000 : 5000));
+const TRIPLES = Number(process.env["MUE_MERGE_TRIPLES"] ?? (LONG ? 50_000 : DOCS_CHANGED ? 5000 : 500));
 
 async function gitMerge(dir: string, base: string, ours: string, theirs: string): Promise<string | null> {
   writeFileSync(`${dir}/base`, base);

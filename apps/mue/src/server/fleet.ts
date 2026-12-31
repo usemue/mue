@@ -1,15 +1,15 @@
 // Worker classes (ADR 0014): an agent member with `fleet:` whose identical, ephemeral wrappers enrol with one reusable
 // class token. Every wrapper acts with the class agent's own authority; this module only mints and ends machines.
-import { admissionOf, isWorkerClass, mayManageClass, refuse, type Actor } from "../domain/access.ts";
+import { admissionOf, isWorkerClass, mayManageClass, refuse, visible, type Actor } from "../domain/access.ts";
 import { fleetOfflineAfter, parseDuration, type Member, type Snapshot } from "../domain/config.ts";
 import { newId, randomToken, sha256 } from "../domain/ids.ts";
 import { conflict, forbidden, invalid, notFound, Problem } from "../domain/problem.ts";
-import { active } from "./config.ts";
+import { active, stillEnabled } from "./config.ts";
 import type { Ctx } from "./context.ts";
 import { tx, type Tx } from "./db.ts";
 import { emit } from "./events.ts";
 import { slidingWindow } from "./ratelimit.ts";
-import { pruneWrapper } from "./work.ts";
+import { classDemand, classHolder, providerHolds, pruneWrapper } from "./work.ts";
 
 /** A fleet wrapper's session is bounded: a copied token stops working within a week, whatever becomes of its wrapper. */
 const FLEET_SESSION = "7 days";
@@ -28,7 +28,8 @@ function managedClass(snap: Snapshot, actor: Actor, id: string | undefined, need
   return m;
 }
 
-const lockMember = (t: Tx, id: string) => t`select 1 from members where id = ${id} for update`;
+/** `for no key update`, as `cutOff` locks members and for its reason: `revoke --live` goes on to lock threads. */
+const lockMembers = (t: Tx, ...ids: string[]) => t`select 1 from members where id = any(${ids}) order by id for no key update`;
 
 /**
  * A new class token for `handle`, shown once (only its hash is kept). It replaces the live one at once: no grace
@@ -38,7 +39,8 @@ export async function rotateToken(ctx: Ctx, actor: Actor, handle: string) {
   return tx(ctx.sql, async (t) => {
     const snap = await active(ctx, t, true, admissionOf(actor));
     const m = managedClass(snap, actor, snap.byHandle.get(handle.replace(/^@/, "")));
-    await lockMember(t, m.id);
+    await lockMembers(t, m.id, actor.memberId);
+    await stillEnabled(t, actor.memberId);
     const old = await t`update fleet_tokens set revoked_at = now(), revoked_by = ${actor.memberId} where member_id = ${m.id} and revoked_at is null returning id`;
     const token = randomToken();
     await t`insert into fleet_tokens (id, member_id, token_hash, created_by) values (${newId("ft")}, ${m.id}, ${sha256(token)}, ${actor.memberId})`;
@@ -52,7 +54,7 @@ export async function revokeToken(ctx: Ctx, actor: Actor, handle: string, live: 
   const r = await tx(ctx.sql, async (t) => {
     const snap = await active(ctx, t, true, admissionOf(actor));
     const m = managedClass(snap, actor, snap.byHandle.get(handle.replace(/^@/, "")));
-    await lockMember(t, m.id);
+    await lockMembers(t, m.id);
     const revoked = await t`update fleet_tokens set revoked_at = now(), revoked_by = ${actor.memberId} where member_id = ${m.id} and revoked_at is null returning id`;
     let pruned = 0;
     if (live) {
@@ -81,6 +83,30 @@ export async function kickWrapper(ctx: Ctx, actor: Actor, hostId: string) {
   });
   if (r.pruned) ctx.wake("ready");
   return r;
+}
+
+/**
+ * For each worker class, how many new wrappers have something to do now, by environment (`classDemand`), beside those it
+ * has: what a launcher outside Mue reads to know when to start a machine. Any member may ask, and it counts only threads
+ * in channels they can read, as `mue queue` lists them; the rest is what `members` shows everyone.
+ */
+export async function fleetDemand(ctx: Ctx, actor: Actor) {
+  return tx(ctx.sql, async (t) => {
+    const snap = await active(ctx, t);
+    const classes = [];
+    for (const m of [...snap.members.values()].filter((x) => isWorkerClass(snap, x.id))) {
+      const [n] = await t<{ live: number; busy: number }[]>`
+        select count(*)::int live, (count(*) filter (where exists (select 1 from claims c where c.host_id = h.id and c.status in ('offered','active'))))::int busy
+        from hosts h where h.member_id = ${m.id} and h.ephemeral and h.pruned_at is null`;
+      const holds = await providerHolds(t, classHolder(m.id));
+      classes.push({
+        handle: m.handle, max: m.fleet!.max, live: n!.live, busy: n!.busy,
+        demand: await classDemand(ctx, t, snap, m.id, holds, (ch) => visible(snap, actor, ch)),
+        holds: holds.map(({ provider, reason, until }) => ({ provider, reason, until })),
+      });
+    }
+    return { classes };
+  });
 }
 
 /**

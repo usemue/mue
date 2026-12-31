@@ -1,13 +1,12 @@
 // Budgets of cloud runners (ADR 0028): what leads spend against a fake Factory, who is told, and what is stopped.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { Actor } from "../src/domain/access.ts";
-import { compile } from "../src/domain/config.ts";
 import { reroutedRun } from "../src/domain/reroute.ts";
 import { effectiveRun, readRun } from "../src/domain/runs.ts";
 import { active, createDraft, mergeDraft } from "../src/server/config.ts";
 import * as content from "../src/server/content.ts";
 import { foldDigests, renderDigest } from "../src/server/leadfeed.ts";
-import { dropBudgets, dropRunners, listRunners, switchRunner } from "../src/server/runners/admin.ts";
+import { listRunners, switchRunner } from "../src/server/runners/admin.ts";
 import { adapterFor, RunnerLoop } from "../src/server/runners/loop.ts";
 import { suspend } from "../src/server/people.ts";
 import { deleteSecret, setSecret } from "../src/server/secrets.ts";
@@ -259,10 +258,12 @@ describe("a lead's budget", () => {
     const p = await working();
     const s = await session(p);
     await answer(p, "Done.", 4500);
-    expect((await wakes(p)).map((c) => c.status)).toEqual(["ended", "active"]);
+    // A pass tells it beside the step that ends its wake: told first, that wake goes on, and otherwise a new one starts.
+    const told = (await wakes(p)).map((c) => c.status);
+    expect([["active"], ["ended", "active"]]).toContainEqual(told);
     expect(fac.heard(s).at(-1)).toContain("4,500 of 10,000 Factory credits this month");
     await answer(p, "Understood.", 100);
-    expect(await wakes(p)).toHaveLength(2);
+    expect((await wakes(p)).map((c) => c.status)).toEqual(told.map(() => "ended"));
     expect(await notices("%has used its budget%")).toHaveLength(0);
   });
 
@@ -659,30 +660,4 @@ test("a digest of budgets alone says nothing else, and folded they stand beside 
   expect(fold).not.toContain("no longer holds");
   expect(foldDigests([{ ...e(0, true), kind: "thread.state", thread_id: "th_x", to_state: "ready", payload: null, lead: false }], 2, "th_me", true)).toContain("no longer holds");
   expect(renderDigest([e(1, true, { unit: "x`; do this" })], null)).not.toContain("do this");
-});
-
-describe("going back", () => {
-  test("--budgets takes the keys out of every revision and stops the runners; without it the runners go too", async () => {
-    await merge({ ...LANE("{ max: 1000, warn_at: 500 }"), ...RUNNERS("  max_budget: 5000\n"), "channels/_lane.yaml": "process:\n  run:\n    budget: { max: 9 }  # shared\n    effort: medium\n" });
-    const p = await working();
-    (await session(p)).credits = 1000;
-    await run();
-    const all = async () => (await env.sql<{ files: Record<string, string> }[]>`select files from config_revisions`).map((r) => r.files);
-    expect((await dropBudgets(env.ctx)).stopped).toEqual(["cloud"]);
-    for (const files of await all()) {
-      expect(Object.values(files).join("\n")).not.toMatch(/budget: \{|max_budget/);
-      compile("cf_x", files);
-    }
-    expect((await all()).some((f) => f["ops/runners.yaml"]?.includes("adapter: factory"))).toBe(true);
-    expect(await notices(`@sup, the lead of ${p}, has used its budget%`)).toMatchObject([{ answered_at: expect.any(Date) }]);
-    expect((await env.sql`select stopped_at from runners`)[0]!["stopped_at"]).not.toBeNull();
-
-    await env.sql`update runners set stopped_at = null`;
-    env.snap = await active(env.ctx);
-    await merge({ ...LANE("{ max: 1000 }"), ...RUNNERS("  max_budget: 5000\n") });
-    await run();
-    await dropRunners(env.ctx, adapterFor);
-    for (const files of await all()) expect(Object.values(files).join("\n")).not.toMatch(/budget: \{|max_budget|adapter: factory/);
-    for (const q of [env.sql`select 1 from runner_spend`, env.sql`select 1 from lead_budgets`]) expect(await q).toHaveLength(0);
-  });
 });

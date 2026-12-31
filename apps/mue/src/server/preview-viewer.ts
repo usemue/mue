@@ -5,10 +5,12 @@
 // paused socket for as long as its sender keeps up, into a buffer that nothing here sees.
 import type { Socket } from "node:net";
 
-/** How long a viewer that is still sending when its answer is over has to see that. */
-const LINGER_MS = 2_000;
-/** How long a viewer has to close its side once all is written and ours is closed. What the kernel still holds for it by then goes on to it. */
-const CLOSE_MS = 5_000;
+export const VIEWER_WAITS = {
+  /** How long a viewer that is still sending when its answer is over has to see that. */
+  linger: 2_000,
+  /** How long a viewer has to close its side once all is written and ours is closed. What the kernel still holds for it by then goes on to it. */
+  close: 5_000,
+};
 /** How much is read from a viewer only to be thrown away. */
 const WASTE_MAX = 256 * 1024;
 
@@ -29,7 +31,7 @@ export class Viewer {
   #wakeRead: (() => void) | null = null;
   #wakeWrite: (() => void) | null = null;
 
-  constructor(private readonly socket: Socket) {
+  constructor(private readonly socket: Socket, private readonly waits = VIEWER_WAITS) {
     socket.on("data", (b: Uint8Array) => {
       if (this.#useless && (this.#wasted += b.length) > WASTE_MAX) {
         // One that was to send no more is cut off. Any other is read no further, and closed once it had time to see its answer.
@@ -118,7 +120,7 @@ export class Viewer {
     this.#ending = this.#useless = true;
     if (!this.#sending) return this.#close();
     if (!this.#taken) this.#drop();
-    const late = setTimeout(() => this.#close(), LINGER_MS);
+    const late = setTimeout(() => this.#close(), this.waits.linger);
     this.socket.on("close", () => clearTimeout(late));
   }
 
@@ -133,7 +135,7 @@ export class Viewer {
     let late: ReturnType<typeof setTimeout> | undefined;
     this.socket.on("close", () => clearTimeout(late));
     this.socket.end(() => {
-      late = setTimeout(() => this.cut(), CLOSE_MS);
+      late = setTimeout(() => this.cut(), this.waits.close);
     });
   }
 

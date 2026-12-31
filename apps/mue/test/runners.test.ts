@@ -10,7 +10,7 @@ import { active, createDraft, mergeDraft } from "../src/server/config.ts";
 import * as content from "../src/server/content.ts";
 import { buildApp } from "../src/server/http.ts";
 import { why as whyThread } from "../src/server/ops.ts";
-import { dropRunners, listRunners, newRunnerKey, redeemWake, switchRunner } from "../src/server/runners/admin.ts";
+import { listRunners, newRunnerKey, redeemWake, switchRunner } from "../src/server/runners/admin.ts";
 import { factory } from "../src/server/runners/factory.ts";
 import { adapterFor, RunnerLoop } from "../src/server/runners/loop.ts";
 import { reachability } from "../src/server/runners/state.ts";
@@ -1130,22 +1130,6 @@ describe("what is left behind", () => {
     expect((await listRunners(env.ctx, ada)).left.map((m) => m.name)).toContain(name);
     await merge({ "ops/runners.yaml": RUNNERS() });
     await run();
-  });
-
-  test("drop-runners: every stored revision compiles without them, and no row, key or pass stays", async () => {
-    const p = await project();
-    await content.editProject(env.ctx, ada, p, { set: { lead_run: { adapter: "factory", model: "gemini-4-neon", effort: "medium" } } });
-    expect(await code(dropRunners(env.ctx, adapterFor))).toBe("forbidden");
-    await content.editProject(env.ctx, ada, p, { set: { lead_run: null } });
-    const r = await dropRunners(env.ctx, adapterFor);
-    expect(r.left).toEqual([]);
-    expect(fac.computers.size).toBe(0);
-    for (const { files } of await env.sql<{ files: Record<string, string> }[]>`select files from config_revisions`) {
-      expect(files["ops/runners.yaml"]).toBeUndefined();
-      expect(Object.values(files).join("\n")).not.toContain("adapter: factory");
-      compile("cf_x", files);
-    }
-    for (const q of [env.sql`select 1 from runner_keys`, env.sql`select 1 from runners`, env.sql`select 1 from hosts where runner is not null and pruned_at is null`, env.sql`select 1 from sessions where device = 'runner:wake'`, env.sql`select 1 from claims where kind = 'lead' and status <> 'ended'`]) expect(await q).toHaveLength(0);
   });
 });
 

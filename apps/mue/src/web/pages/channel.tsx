@@ -174,6 +174,7 @@ export function ChannelPage() {
                 <Show when={d().channel.description}><p>{d().channel.description}</p></Show>
                 <div>Priority {d().channel.priority}
                   <Show when={d().channel.run_key}> · {d().channel.run_key}</Show>
+                  <Show when={d().channel.environment}> · environment {d().channel.environment}</Show>
                   <Show when={d().channel.dispatch !== "auto"}> · dispatch {d().channel.dispatch}</Show>
                   <Show when={d().channel.order === "queue"}> · queue: oldest first</Show>
                   <Show when={d().channel.works}> · you work it</Show>

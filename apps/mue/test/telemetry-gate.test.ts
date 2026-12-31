@@ -894,7 +894,10 @@ describe("bounded by design (council P1 round 1)", () => {
 
   test("M6: users are hashed before scrubbing, under the project's salt: two email-only users are two, the same user is one", async () => {
     const { gate, mue } = sized();
-    const send = (user: Record<string, unknown>, ip?: string) => gate.fetch(envReq(envelope([errorEvent({ user })])), undefined, ip);
+    const send = async (user: Record<string, unknown>, ip?: string) => {
+      await gate.fetch(envReq(envelope([errorEvent({ user })])), undefined, ip);
+      await gate.flush(); // posts to Mue overlap: without this a later event may land first
+    };
     await send({ email: "ada@example.com" });
     await send({ email: "bob@example.com" });
     await send({ email: "ada@example.com" });
@@ -902,7 +905,6 @@ describe("bounded by design (council P1 round 1)", () => {
     await send({ email: "[email]" }); // scrubbed by the client: nothing to count
     await send({ ip_address: "{{auto}}" }, "203.0.113.9");
     await send({ ip_address: "{{auto}}" }, "203.0.113.10");
-    await gate.flush();
     const hashes = mue.events().map((e) => e.user_hash);
     expect(hashes.slice(0, 3).every((h) => /^[0-9a-f]{64}$/.test(h!))).toBe(true);
     expect(hashes[0]).not.toBe(hashes[1]);
@@ -934,17 +936,20 @@ describe("bounded by design (council P1 round 1)", () => {
 
   test("G6: behind a loopback proxy {{auto}} users hash by their X-Forwarded-For hop; a [Filtered] id falls through to email", async () => {
     const { gate, mue } = sized();
-    const viaProxy = (xff: string) => {
+    const viaProxy = async (xff: string) => {
       const req = envReq(envelope([errorEvent({ user: { ip_address: "{{auto}}" } })]), { headers: { "x-forwarded-for": xff } });
-      return gate.fetch(req, undefined, connectionIp(req, "127.0.0.1"));
+      await gate.fetch(req, undefined, connectionIp(req, "127.0.0.1"));
+      await gate.flush(); // in the order sent
     };
     await viaProxy("198.51.100.1, 203.0.113.20");
     await viaProxy("198.51.100.1, 203.0.113.21");
     await viaProxy("203.0.113.20"); // the client's own leading entries never choose: same last hop, same user
-    const send = (user: Record<string, unknown>) => gate.fetch(envReq(envelope([errorEvent({ user })])));
+    const send = async (user: Record<string, unknown>) => {
+      await gate.fetch(envReq(envelope([errorEvent({ user })])));
+      await gate.flush();
+    };
     await send({ id: "[Filtered]", email: "ada@example.com" });
     await send({ id: "[Filtered]", email: "bob@example.com" });
-    await gate.flush();
     const h = mue.events().map((e) => e.user_hash);
     expect(h.every((x) => /^[0-9a-f]{64}$/.test(x!))).toBe(true);
     expect(h[0]).not.toBe(h[1]);

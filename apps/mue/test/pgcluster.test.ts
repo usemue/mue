@@ -1,9 +1,11 @@
-// The bundled cluster (pgcluster.ts): only its OS user reaches it, and it is as safe over a crash as Postgres is.
+// The bundled cluster (pgcluster.ts): only its OS user reaches it, and it is as safe over a crash as Postgres is. The
+// first of those has a short test in pgcluster-access.test.ts too, which `bun run check` runs.
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { connect } from "../src/server/db.ts";
 import { ensureDatabase, osUser, startCluster } from "../src/server/pgcluster.ts";
+import { HBA, mode, psql } from "./support/pgcluster.ts";
 
 // A crash or power loss leaves postmaster.pid behind: the next start must not trust it.
 test("startCluster starts Postgres over a stale postmaster.pid", async () => {
@@ -22,13 +24,6 @@ test("startCluster starts Postgres over a stale postmaster.pid", async () => {
     Bun.spawnSync(["rm", "-rf", dir]);
   }
 }, 30_000);
-
-const HBA = `local all "${osUser()}" peer\nlocal all all scram-sha-256\n`;
-const mode = (path: string) => (statSync(path).mode & 0o777).toString(8);
-const psql = (sock: string, port: number, user: string, query: string) => {
-  const p = Bun.spawnSync(["psql", "-w", "-X", "-h", sock, "-p", String(port), "-U", user, "-d", "postgres", "-Atc", query], { env: { PATH: process.env["PATH"] ?? "" } });
-  return { ok: p.exitCode === 0, out: p.stdout.toString().trim() };
-};
 
 test("a new cluster: 0700 folders, peer and SCRAM only, fsync on unless it is a throwaway one", async () => {
   const dir = mkdtempSync(`${tmpdir()}/mue-pgcluster-`);

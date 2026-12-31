@@ -28,7 +28,8 @@ runs inside `mue-server`; one Slack app per lead, in `ops/connectors.yaml` under
 - **System notices**: Mue's own words to the people in a lead's conversation go where the lead's answers go, as `Mue:`.
 - Only people who linked their Slack account direct a lead or start an instance: `/mue link` (or a mention) answers
   them privately with a link; they open it signed in to Mue, then "Sign in with Slack" in the same browser.
-  `/mue unlink` undoes it, and `/mue help` lists the commands. Anyone else's words reach the lead as context only.
+  `/mue unlink` undoes it, and `/mue help` lists the commands. Suspending someone unlinks them: they link again once
+  restored. Anyone else's words reach the lead as context only.
 
 Setup, from Ops → Connectors (`mue connectors` shows the same checklist):
 
@@ -55,24 +56,6 @@ Setup, from Ops → Connectors (`mue connectors` shows the same checklist):
 4. Send it a DM.
 
 To turn it off, take `dm:` out again: DMs are no longer taken, nor answered, and running instances go on in Mue.
-
-**Rolling back to a server from before DM assistants.** Until `dm:` is first merged, just start it: the migration only adds a
-column and a message kind. After, it refuses the key, in the active revision and in every revision a thread is pinned to.
-Take the key out first, with the newer code:
-
-```sh
-systemctl --user stop mue-server
-bun src/server/main.ts admin backup
-bun src/server/main.ts admin drop-dms   # takes dm: out of every stored revision, in place, and unlinks every DM
-# check out the older code, then
-systemctl --user start mue-server
-```
-
-Going back
-further, run those releases' commands too. Close open drafts that name `dm:`. The older server puts the Slack app's
-manifest back; the extra permission stays until the app is installed again, and does no harm. Instances people started in
-a DM keep running in Mue, but nothing they say goes to Slack any more: the older server does not check whose DM it is, so
-`drop-dms` removes the links. They do not come back: after the next upgrade, a person's next DM starts a new instance.
 
 `MUE_SLACK_API`, `MUE_SLACK_AUTHORIZE` and `MUE_SLACK_SIGN_IN` point the adapter at another Slack (the tests'
 `test/slack-mock.ts`).
@@ -150,33 +133,3 @@ Their page has the notes first, then a timeline of their mail and of what the te
 - **Configuration:** `contacts:` in `taxonomy/tags.yaml` declares the groups (`tags:`, each with an optional `label`, `values`
   in order, and `labels` naming values) and the addresses to leave out (`ignore: ["no-reply@*"]`), and
   `agents:`. Merge it once every server that reads the configuration is upgraded.
-
-**Rolling back to Rolodex's first release:** just start it. It shows no team notes, and keeps them. Any earlier release
-of Rolodex keeps the proposals too, and does not show them. If `contacts: agents:` was ever merged, take it out first, with the
-newer code: `mue-server admin drop-contact-agents` (as `drop-contacts` below; the rest of `contacts:` stays).
-
-**Rolling back to a server from before Rolodex.** It reads two columns that are gone. With the server stopped and the database
-backed up, put them back, filled from the tags:
-
-```sql
-alter table email_contacts add column organisation text not null default '', add column role text not null default '';
-update email_contacts c set
-  organisation = coalesce((select coalesce(nullif(spelling, ''), split_part(tag, ':', 2)) from email_contact_tags
-    where contact_id = c.id and undone_at is null and tag like 'company:%' order by place limit 1), ''),
-  role = coalesce((select coalesce(nullif(spelling, ''), split_part(tag, ':', 2)) from email_contact_tags
-    where contact_id = c.id and undone_at is null and tag like 'role:%' order by place limit 1), '');
-```
-
-Until `contacts:` is merged, that is all; a newer server ignores the columns. After, the older one refuses the key, in the active revision and in every revision a thread is pinned to: it would not
-start, or would answer 500 for those threads and their channels' lists. Take the key out first, with the newer code:
-
-```sh
-systemctl --user stop mue-server
-bun src/server/main.ts admin backup
-bun src/server/main.ts admin drop-contacts   # takes contacts: out of every stored revision, in place
-# check out the older code, then
-systemctl --user start mue-server
-```
-
-Going back
-further, run those releases' commands too. Close open drafts that name `contacts:`. Upgrading again does not bring the key back: merge it again.

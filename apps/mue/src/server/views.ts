@@ -1,10 +1,13 @@
 // Read views (bounded: lists ≤ 20 rows by default, views ≤ 100). Hidden = missing (invariant 17).
 import { emailNeeds, hasRoute, rowEmail, threadEmail } from "./email.ts";
 import { proposalCards, proposalCount } from "./proposals.ts";
-import { parse as parseYaml } from "yaml";
+import { openSignupCount, openSignups } from "./signups.ts";
 import { adminActor, adminInOwnSession, can, canCreateDocIn, directsLead, hasCapability, holds, isChannelAdmin, isWorkerClass, mayManageClass, mayOverrideRun, mayReroute, overrideReaches, planReadable, visible, workChannels, type Actor, type ThreadTags } from "../domain/access.ts";
 import { dirname, fleetOfflineAfter, joinPath, resolveChannelRef, type Channel, type CompiledSuccessor, type Snapshot } from "../domain/config.ts";
+import { parse as parseYaml } from "../domain/config-yaml.ts";
 import { projectionPreview } from "../domain/email.ts";
+import { advertisedEnvironments } from "../domain/environment-advert.ts";
+import { type ClaimEnvironment, environmentState } from "../domain/environments.ts";
 import { planExit, renderExits } from "../domain/exits.ts";
 import { invalid, notFound } from "../domain/problem.ts";
 import { configOf } from "../domain/reroute.ts";
@@ -15,14 +18,14 @@ import { filesOf } from "./files.ts";
 import type { Ctx } from "./context.ts";
 import { tx } from "./db.ts";
 import { flowCounts, lineageExperiments, readsArms } from "./experiments.ts";
-import { holdsByWrapper } from "./holds.ts";
+import { holdsByHolder } from "./holds.ts";
 import { openHookUrl } from "./hooks.ts";
 import { leadThreadRun } from "./leadlane.ts";
 import { offeredKeys, offeringAdverts, runLayer } from "./override.ts";
 import { listPreviews } from "./previews.ts";
 import { rerouteView, threadReroute, threadSnapshot } from "./reroute.ts";
 import { threadProjects } from "./tags.ts";
-import { askTags, channelOf, followUps, getThread, isTerminal, leadExitsHelp, leadsOf, leadTags, mayAnswerAsk, mayCancel, mayEdit, mayHandOff, mayOperate, mayPassAsks, mayRelease, mayRename, maySettle, mayUnstage, openAsks, retryRepins, retryVerdict, runTargets, swarmOwners, talksToLead, type OpenAsk, type ThreadRow } from "./work.ts";
+import { askTags, channelOf, classHolder, followUps, getThread, isTerminal, leadExitsHelp, leadsOf, leadTags, mayAnswerAsk, mayCancel, mayEdit, mayHandOff, mayOperate, mayPassAsks, mayRelease, mayRename, maySettle, mayUnstage, openAsks, retryRepins, retryVerdict, runTargets, swarmOwners, talksToLead, type OpenAsk, type ThreadRow } from "./work.ts";
 
 /**
  * An ask as `viewer` may see it: a `to: lead` ask (`lead:<slug>:<owner id>`) names its project only to a viewer who reads
@@ -51,7 +54,7 @@ function readable(snap: Snapshot, actor: Actor, channelId: string): boolean {
 }
 
 function channelSummary(ch: Channel) {
-  return { id: ch.id, path: ch.path, title: ch.title, description: ch.description, parent_id: ch.parentId, status: ch.status, has_process: !!ch.process.exits, run_key: ch.runKey, dispatch: ch.ops.dispatch, paused: ch.ops.paused, priority: ch.ops.priority, order: ch.ops.order, runs_on: ch.ops.runs_on ?? "pool", restricted: ch.restricted, sensitive: ch.sensitive };
+  return { id: ch.id, path: ch.path, title: ch.title, description: ch.description, parent_id: ch.parentId, status: ch.status, has_process: !!ch.process.exits, run_key: ch.runKey, environment: ch.run?.environment ?? null, dispatch: ch.ops.dispatch, paused: ch.ops.paused, priority: ch.ops.priority, order: ch.ops.order, runs_on: ch.ops.runs_on ?? "pool", restricted: ch.restricted, sensitive: ch.sensitive };
 }
 
 export async function me(ctx: Ctx, actor: Actor) {
@@ -509,7 +512,7 @@ export async function threadDetail(ctx: Ctx, actor: Actor, id: string, before?: 
       const changed = sinceMs === null ? null : await messagesSince(ctx, id, sinceMs);
       return { changed, messages: changed?.rows ?? await messagePage(ctx, id, before) };
     })(),
-    ctx.sql<{ id: string; member_id: string; kind: string; status: string; end_reason: string | null; t3_thread_id: string | null; created_at: Date; ended_at: Date | null; lease_until: Date | null; run_summary: string | null; has_transcript: boolean; transcript_level: string | null; reroute: { id: string; by: string; reason: string; fields: string[] } | null; runtime_ref: { kind: string; id: string; url: string } | null }[]>`
+    ctx.sql<{ id: string; member_id: string; kind: string; status: string; end_reason: string | null; t3_thread_id: string | null; created_at: Date; ended_at: Date | null; lease_until: Date | null; run_summary: string | null; has_transcript: boolean; transcript_level: string | null; reroute: { id: string; by: string; reason: string; fields: string[] } | null; runtime_ref: { kind: string; id: string; url: string } | null; environment: ClaimEnvironment | null }[]>`
       select c.id, c.member_id, c.kind, c.status, c.end_reason, c.t3_thread_id, c.created_at, c.ended_at, c.lease_until,
              case when s.sensitive and ${!adminActor(snap, actor)} then null else left(s.summary, 2000) end run_summary,
              (s.transcript is not null or s.transcript_level = 'maximum') has_transcript, s.duration_s, s.model,
@@ -519,7 +522,9 @@ export async function threadDetail(ctx: Ctx, actor: Actor, id: string, before?: 
              case when r.id is not null then jsonb_build_object('id', r.id, 'by', r.by_id, 'reason', r.reason, 'fields', (select coalesce(jsonb_agg(k order by k), '[]') from jsonb_object_keys(r.fields) k where k <> 'options_on'
                and (k not in ('options', 'clear_options') or r.fields ? 'run' or starts_with(c.run_key, (r.fields->>'options_on') || ':')))) end reroute,
              -- Its session at a cloud vendor (ADR 0028): {kind, id, url}.
-             c.runtime_ref
+             c.runtime_ref,
+             -- The environment its step named (ADR 0029), as pinned and as its machine was built.
+             case when c.environment is not null then jsonb_build_object('name', c.environment, 'hash', c.environment_hash, 'running', c.environment_running) end environment
       from claims c left join session_summaries s on s.claim_id = c.id left join channel_reroutes r on r.id = c.reroute_id where c.thread_id = ${id} order by c.created_at desc limit 20`,
     ctx.sql<{ id: string; title: string; state: string; mode: string; channel_id: string }[]>`
       select x.id, x.title, x.state, d.mode, x.channel_id from thread_deps d join threads x on x.id = d.depends_on_id where d.thread_id = ${id}`,
@@ -541,6 +546,7 @@ export async function threadDetail(ctx: Ctx, actor: Actor, id: string, before?: 
                   on conflict (reader_id, thread_id) do update set last_message_id = greatest(thread_reads.last_message_id, excluded.last_message_id)`;
   }
   const first = messages[0];
+  const environment = (e: ClaimEnvironment | null) => e && { ...e, state: environmentState(e) };
   const seen = (x: { channel_id: string }) => {
     const c = snap.channels.get(x.channel_id);
     return !!c && visible(snap, actor, c);
@@ -576,8 +582,8 @@ export async function threadDetail(ctx: Ctx, actor: Actor, id: string, before?: 
     message_range: changed ? { start: Math.max(1, changed.total - PAGE + 1), end: changed.total, total: changed.total } : first ? { start: first.preceding_count + 1, end: first.preceding_count + messages.length, total: first.total_count } : null,
     read_cursor: cursor?.last_message_id ?? null,
     older: first && first.preceding_count > 0 ? first.id : null,
-    claim: claim ? { ...claim, member: memberView(snap, claim.member_id) } : null,
-    claims: claims.map((c) => ({ ...c, member: memberView(snap, c.member_id), reroute: c.reroute && { ...c.reroute, by: memberView(snap, c.reroute.by).handle } })),
+    claim: claim ? { ...claim, environment: environment(claim.environment), member: memberView(snap, claim.member_id) } : null,
+    claims: claims.map((c) => ({ ...c, environment: environment(c.environment), member: memberView(snap, c.member_id), reroute: c.reroute && { ...c.reroute, by: memberView(snap, c.reroute.by).handle } })),
     depends_on: deps.filter(seen), dependents: dependents.filter(seen), refs,
     // Project tags (ADR 0009) the viewer can read; any reader of the thread may add or remove one it can read.
     projects: await threadProjects(ctx.sql, snap, actor, th.id),
@@ -699,14 +705,14 @@ async function asksForMe(ctx: Ctx, snap: Snapshot, actor: Actor) {
   };
 }
 
-/** The Needs me badge: what waits on `actor` in the inbox's Decide, Review, Email and Rolodex sections, without reading Activity. */
+/** The Needs me badge: what waits on `actor` in the inbox's Decide, Review, Requests to join, Email and Rolodex sections, without reading Activity. */
 export async function needsMeCount(ctx: Ctx, actor: Actor) {
   const snap = await active(ctx);
-  const [asks, email, rolodex] = await Promise.all([asksForMe(ctx, snap, actor), emailNeeds(ctx, snap, actor), proposalCount(ctx.sql, snap, actor)]);
-  return { count: asks.decide.length + asks.review.length + email.send.length + email.follow_ups.length + email.reopened.length + rolodex };
+  const [asks, email, rolodex, signups] = await Promise.all([asksForMe(ctx, snap, actor), emailNeeds(ctx, snap, actor), proposalCount(ctx.sql, snap, actor), openSignupCount(ctx.sql, snap, actor)]);
+  return { count: asks.decide.length + asks.review.length + signups + email.send.length + email.follow_ups.length + email.reopened.length + rolodex };
 }
 
-/** The one inbox: Decide (asks), Review (approvals), FYI, Email, Rolodex, plus unbadged Activity. */
+/** The one inbox: Decide (asks), Review (approvals), Requests to join, FYI, Email, Rolodex, plus unbadged Activity. */
 export async function needsMe(ctx: Ctx, actor: Actor) {
   const snap = await active(ctx);
   const asks = await asksForMe(ctx, snap, actor);
@@ -726,10 +732,13 @@ export async function needsMe(ctx: Ctx, actor: Actor) {
       and (m.kind <> 'root' or exists(select 1 from mentions x where x.message_id = m.id and x.member_id = ${actor.memberId}))
     order by m.created_at desc, m.id desc limit 30`;
   const rolodex = await proposalCards(ctx.sql, snap, actor);
+  const signups = await openSignups(ctx.sql, snap, actor);
   return {
     decide: asks.decide.map(item),
     review: asks.review.map(item),
     fyi: asks.fyi.map(item),
+    // Requests to join (ADR 0030), for administrators, and the teams they may put somebody in.
+    signups, signup_teams: signups.length ? [...snap.teams].map(([name, t]) => ({ name, title: t.title })) : [],
     stale: stale.map((s) => ({ ...s, member: memberView(snap, s.member_id) })),
     // Email (ADR 0019, P2a): drafts asked to be sent that this person may send, their follow-ups that came due, threads
     // mail reopened that they own; and, not counted, their follow-ups still waiting.
@@ -814,12 +823,12 @@ export async function members(ctx: Ctx, actor: Actor) {
   const live = await ctx.sql<{ id: string; disabled_at: Date | null }[]>`select id, disabled_at from members`;
   const disabled = new Set(live.filter((m) => m.disabled_at).map((m) => m.id));
   // Every live wrapper (ADR 0014): an agent's permanent one first, then its ephemeral ones as they enrolled. Pruned ones are history.
-  const hosts = await ctx.sql<{ id: string; member_id: string; name: string | null; ephemeral: boolean; last_seen_at: Date | null; created_at: Date; adverts: { runs?: unknown } | null; version: string | null; draining_at: Date | null; disk_free_bytes: number | null; disk_total_bytes: number | null; claims: number }[]>`
+  const hosts = await ctx.sql<{ id: string; member_id: string; name: string | null; ephemeral: boolean; last_seen_at: Date | null; created_at: Date; adverts: { runs?: unknown; environments?: unknown } | null; version: string | null; draining_at: Date | null; disk_free_bytes: number | null; disk_total_bytes: number | null; claims: number }[]>`
     select h.id, h.member_id, h.name, h.ephemeral, h.last_seen_at, h.created_at, h.adverts, h.version, h.draining_at,
            h.disk_free_bytes::float8 disk_free_bytes, h.disk_total_bytes::float8 disk_total_bytes,
            (select count(*)::int from claims c where c.host_id = h.id and c.status <> 'ended') claims
     from hosts h where h.pruned_at is null order by h.ephemeral, h.runner is not null, h.created_at, h.id`;
-  const held = await holdsByWrapper(ctx);
+  const held = await holdsByHolder(ctx);
   const tokens = await ctx.sql<{ member_id: string; created_at: Date; last_used_at: Date | null }[]>`select member_id, created_at, last_used_at from fleet_tokens where revoked_at is null`;
   const seen = (h: { last_seen_at: Date | null }) => h.last_seen_at?.getTime() ?? 0;
   return {
@@ -837,7 +846,9 @@ export async function members(ctx: Ctx, actor: Actor) {
         id: m.id, handle: m.handle, name: m.name, kind: m.kind, role: m.role, teams: m.teams ?? [], manager: m.manager ?? null, steward: m.steward ?? null, own_agent_of: m.own_agent_of ?? null, disabled: disabled.has(m.id),
         ...(m.kind === "agent" ? {
           wrapper: h ? { last_seen_at: h.last_seen_at, advert: h.adverts?.runs ? { ...h.adverts, runs: advertRuns(h.adverts.runs) } : h.adverts, version: h.version, disk_free_bytes: h.disk_free_bytes, disk_total_bytes: h.disk_total_bytes } : null,
-          wrappers: ws.map((x) => ({ id: x.id, name: x.name, ephemeral: x.ephemeral, last_seen_at: x.last_seen_at, created_at: x.created_at, version: x.version, draining: !!x.draining_at, claims: x.claims, disk_free_bytes: x.disk_free_bytes, disk_total_bytes: x.disk_total_bytes, kick: x.ephemeral && mayManage, holds: held.get(x.id) ?? [], clear_holds: mayManage })),
+          wrappers: ws.map((x) => ({ id: x.id, name: x.name, ephemeral: x.ephemeral, last_seen_at: x.last_seen_at, created_at: x.created_at, version: x.version, draining: !!x.draining_at, claims: x.claims, environments: advertisedEnvironments(x.adverts?.environments), disk_free_bytes: x.disk_free_bytes, disk_total_bytes: x.disk_total_bytes, kick: x.ephemeral && mayManage, holds: held.get(x.id) ?? [], clear_holds: mayManage })),
+          // What its ephemeral wrappers share (`holderOf`), there with none live too: `hold-clear --wrapper class`.
+          class_holds: held.get(classHolder(m.id)) ?? [], clear_holds: mayManage,
         } : {}),
         ...(m.fleet ? { fleet: { max: m.fleet.max, offline_after: fleetOfflineAfter(m), live: ws.filter((x) => x.ephemeral).length, manage, ...(manage ? { token: token ? { created_at: token.created_at, last_used_at: token.last_used_at } : null } : {}) } } : {}),
       };

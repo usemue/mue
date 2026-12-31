@@ -1,7 +1,8 @@
 // Kill switch, doctor and `why`. People, operators and admins may stop work; only admins restart it.
-import { adminActor, can, hasCapability, holds, overrideReaches, ownAgentSkips, ownerAgents, refuse, runsOnSkips, visible, type Actor } from "../domain/access.ts";
+import { adminActor, can, hasCapability, holds, isWorkerClass, overrideReaches, ownAgentSkips, ownerAgents, refuse, runsOnSkips, visible, type Actor } from "../domain/access.ts";
 import { runtimeAboveCap } from "../domain/runtime-mode.ts";
 import type { Channel, Snapshot } from "../domain/config.ts";
+import { environmentOn, environmentProblem, environmentState, environmentView, lacksWorktree } from "../domain/environments.ts";
 import { newId } from "../domain/ids.ts";
 import { forbidden, invalid, notFound } from "../domain/problem.ts";
 import { optionProblem, optionsText, runKeysFor, type RunOptions, withOptions } from "../domain/run-key.ts";
@@ -12,10 +13,11 @@ import { emit } from "./events.ts";
 import { claimChannel, leadThreadRun } from "./leadlane.ts";
 import { runLayer, threadRun } from "./override.ts";
 import { threadReroute, threadSnapshot } from "./reroute.ts";
-import { serverRun } from "../domain/runs.ts";
+import { type Run, serverRun, stepEnvironment } from "../domain/runs.ts";
+import { failingChecks } from "./sso-check.ts";
 import { runnerWaits } from "./runners/work.ts";
 import { wrapperOffline } from "./wrapper-online.ts";
-import { channelOf, channelSlots, endClaim, getThread, hardBlock, hardDrainFor, heldProviders, hostLoad, offerChannels, onTerminal, ownerOfLineage, repinnedSkip, runChannels, runsOnSkip, setState, workFilterSkip, type Advert, type ThreadRow } from "./work.ts";
+import { channelOf, channelSlots, endClaim, classHolder, getThread, hardBlock, hardDrainFor, heldProviders, holderOf, hostLoad, offerChannels, onTerminal, ownerOfLineage, repinnedSkip, runChannels, runsOnSkip, setState, workFilterSkip, type Advert, type ThreadRow } from "./work.ts";
 
 /**
  * Who may set a kill switch: a person, or an agent with `operator` or an admin role as it acts (a claim or lead session
@@ -111,8 +113,11 @@ export async function doctor(ctx: Ctx, actor: Actor) {
   const hosts = await ctx.sql<{ member_id: string; name: string | null; ephemeral: boolean; last_seen_at: Date | null; disk_free_bytes: number | null; disk_total_bytes: number | null }[]>`
     select member_id, name, ephemeral, last_seen_at, disk_free_bytes::float8 disk_free_bytes, disk_total_bytes::float8 disk_total_bytes from hosts
     where pruned_at is null and runner is null order by member_id, ephemeral, created_at, id`;
+  // Whether people's Google accounts still exist (ADR 0030): nobody is signed out while that cannot be asked, so it is said here.
+  const signIn = await failingChecks(ctx, snap);
   return {
-    checks: row,
+    checks: { ...row, sign_in_checks_failing: signIn.reduce((n, p) => n + p.accounts, 0) },
+    sign_in: signIn,
     hosts: hosts.map((h) => {
       const handle = snap.members.get(h.member_id)?.handle ?? h.member_id;
       return { host: h.ephemeral && h.name ? `${handle} (${h.name})` : handle, last_seen_at: h.last_seen_at, disk_free_bytes: h.disk_free_bytes, disk_total_bytes: h.disk_total_bytes };
@@ -128,10 +133,10 @@ export async function why(ctx: Ctx, actor: Actor, threadId: string) {
   const ch = channelOf(snap, actor, th);
   // A lead thread is never worked (ADR 0009): its run is its lead's, and what matters is whether that lead can wake.
   if (th.lead_of) {
-    const { run, problem, waiting } = await tx(ctx.sql, (t) => leadThreadRun(t, snap, th, ch));
+    const { run, environment, problem, waiting } = await tx(ctx.sql, (t) => leadThreadRun(t, snap, th, ch));
     return {
       thread: th.id, state: th.state, run_key: run?.key ?? null, workspace: run?.workspace ?? "_none", eff_prio: th.eff_prio, humans: [], can_claim: false, repin: null,
-      layer: run, reroute: run?.layer === "reroute" ? await threadReroute(ctx, snap, th) : null, candidates: [], reasons: [problem?.text ?? waiting ?? []].flat(), run: null,
+      layer: run, environment, reroute: run?.layer === "reroute" ? await threadReroute(ctx, snap, th) : null, candidates: [], reasons: [problem?.text ?? waiting ?? []].flat(), run: null,
     };
   }
   // A run override (ADR 0023) also reaches the channel's overflow agents.
@@ -139,24 +144,35 @@ export async function why(ctx: Ctx, actor: Actor, threadId: string) {
   const humans = workers.filter((m) => m.kind === "human").map((m) => m.handle);
   // A claimed or finished thread, as its last claim started.
   const seen = await threadSnapshot(ctx.sql, snap, th);
-  const pch = (await pinnedFor(ctx, seen, th.config_rev)).channels.get(th.channel_id);
+  const pinned = await pinnedFor(ctx, seen, th.config_rev), pch = pinned.channels.get(th.channel_id);
   const activeRun = ch.run ? threadRun(ch.run, th) : null, activeKey = activeRun?.key ?? ch.runKey;
   // What its pinned run asks of the model beside the effort, which a wrapper must take (`optionSkips`).
   const options = pch?.run ? threadRun(pch.run, th).options : {};
   const sameOptions = optionsText(options) === optionsText(activeRun?.options ?? {});
+  // The environment its pinned step names (ADR 0029), which decides who is offered it, and the active one's.
+  const environment = stepEnvironment(pch?.run), activeEnvironment = stepEnvironment(activeRun);
+  // Its `prepare.sh` has no worktree to run in there, and has one now.
+  const bare = lacksWorktree(pch?.run) && !lacksWorktree(activeRun);
   // A pin a config change left behind: the active revision runs this channel elsewhere, and `mue repin` applies it.
-  const repin = ["ready", "waiting", "blocked"].includes(th.state) && th.config_rev !== snap.rev && (th.run_key !== activeKey || th.run_workspace !== ch.runWorkspace || !sameOptions)
+  const repin = ["ready", "waiting", "blocked"].includes(th.state) && th.config_rev !== snap.rev && (th.run_key !== activeKey || th.run_workspace !== ch.runWorkspace || !sameOptions || environment !== activeEnvironment || bare)
     ? { from: { rev: await revisionNumber(ctx.sql, th.config_rev), run_key: th.run_key, workspace: th.run_workspace },
         to: { rev: await revisionNumber(ctx.sql, snap.rev), run_key: activeKey, workspace: ch.runWorkspace } }
     : null;
   const changed = (o: RunOptions | undefined) => (sameOptions ? "" : withOptions(o, true));
-  const pinNote = repin && `pinned to r${repin.from.rev}'s run ${repin.from.run_key ?? "(none)"}${changed(options)} in workspace ${repin.from.workspace}; the active r${repin.to.rev} runs ${repin.to.run_key ?? "(none)"}${changed(activeRun?.options)} in ${repin.to.workspace}: mue repin ${th.id}`;
+  const named = (e: string | undefined) => (environment === activeEnvironment ? "" : ` with ${e === undefined ? "no environment" : `environment ${e}`}`);
+  const pinNote = repin && `pinned to r${repin.from.rev}'s run ${repin.from.run_key ?? "(none)"}${changed(options)} in workspace ${repin.from.workspace}${named(environment)}${bare ? ", without the worktree its prepare.sh needs" : ""}; the active r${repin.to.rev} runs ${repin.to.run_key ?? "(none)"}${changed(activeRun?.options)} in ${repin.to.workspace}${named(activeEnvironment)}: mue repin ${th.id}`;
   const base = { thread: th.id, state: th.state, run_key: th.run_key, workspace: th.run_workspace, eff_prio: th.eff_prio, humans, can_claim: can(snap, actor, "claim", ch), repin, layer: await runLayer(ctx, ctx.sql, seen, th), reroute: await threadReroute(ctx, seen, th) };
+  // A claimed thread's environment is as its claim recorded it.
+  const [held] = environment === undefined || !th.claim_id ? [] : await ctx.sql<{ member_id: string; name: string; hash: string | null; running: string | null }[]>`
+    select member_id, environment name, environment_hash hash, environment_running running from claims where id = ${th.claim_id} and environment is not null`;
+  const environmentOf = (rows: { id: string; adverts: Partial<Advert> | null }[]) => (held
+    ? { name: held.name, hash: held.hash, on: [{ agent: snap.members.get(held.member_id)?.handle ?? held.member_id, running: held.running, state: environmentState(held) }] }
+    : environmentView(pinned, pch?.run, rows.flatMap((r) => (r.adverts?.runs ? [{ agent: snap.members.get(r.id)?.handle ?? r.id, advert: r.adverts }] : []))));
   // A staged run ignores dispatch and the work grant, and other workers skip it: only its own blockers count.
   if (th.run_for) {
-    const run = await stagedRun(ctx, snap, th, actor, options);
+    const { adverts, ...run } = await stagedRun(ctx, snap, th, actor, options, pch?.run ?? null);
     if (pinNote) run.blockers.unshift(pinNote);
-    return { ...base, candidates: [], reasons: [], run };
+    return { ...base, environment: environmentOf([{ id: th.run_for, adverts }]), candidates: [], reasons: [], run };
   }
   const reasons: string[] = pinNote ? [pinNote] : [];
   if (th.state !== "ready") reasons.push(`state is ${th.state}${th.state === "blocked" ? " (waiting on dependencies)" : ""}`);
@@ -165,13 +181,16 @@ export async function why(ctx: Ctx, actor: Actor, threadId: string) {
   if (ch.ops.paused) reasons.push("the channel is paused");
   if (!workers.length) reasons.push("nobody holds the work grant");
   // Each agent worker's wrapper (ADR 0002): say exactly what keeps it from this thread. Of several (ADR 0014), the one
-  // most able to take it: serving, then heard from last. Only that one's provider hold is named (ADR 0014: no per-wrapper `why`).
+  // most able to take it: serving, then with the step's environment, then heard from last. Only that one's provider hold is named (ADR 0014: no per-wrapper `why`).
   // A cloud run (ADR 0028) is taken by an agent's runner, anything else by its wrapper.
   const cloud = serverRun(th.run_key);
   const wrappers = await ctx.sql<{ id: string; host_id: string | null; runner: string | null; adverts: Partial<Advert> | null; draining_at: Date | null; disabled_at: Date | null; last_seen_at: Date | null }[]>`
     select distinct on (m.id) m.id, h.id host_id, h.runner, h.adverts, h.draining_at, m.disabled_at, h.last_seen_at from members m left join hosts h on h.member_id = m.id and h.pruned_at is null and (h.runner is not null) = ${cloud}
     where m.id = any(${workers.filter((m) => m.kind === "agent").map((m) => m.id)})
-    order by m.id, (h.draining_at is null and h.adverts ? 'runs') desc nulls last, h.last_seen_at desc nulls last`;
+    order by m.id, (h.draining_at is null and h.adverts ? 'runs') desc nulls last, ${advertises(ctx, pch?.run)} desc, h.last_seen_at desc nulls last`;
+  if (environment !== undefined && !cloud && !wrappers.some((h) => environmentOn(h.adverts ?? {}, environment))) {
+    reasons.push(`no wrapper advertises environment \`${environment}\`, of the agents that work here: a machine that has it says so (environments: in its host.yaml)`);
+  }
   // `runs_on: owner` (ADR 0020): whose agents may take it, said once, then each agent's own reason below.
   const owned = ch.ops.runs_on === "owner";
   const ownerId = owned ? await ownerOfLineage(ctx.sql, th.lineage_id) : null;
@@ -203,6 +222,9 @@ export async function why(ctx: Ctx, actor: Actor, threadId: string) {
     }
     if (!h || off === "none" || off === "no_runs") {
       reasons.push(`@${w.handle} has no wrapper: enrol one (mue ticket host ${w.handle}, then mue host enrol)`);
+      // A worker class's hold outlives its machines: a new one would not be offered this.
+      const held = isWorkerClass(snap, w.id) ? await holdReason(ctx, classHolder(w.id), w.handle, th.run_key) : null;
+      if (held) reasons.push(held);
       continue;
     }
     if (off === "draining") {
@@ -239,32 +261,39 @@ export async function why(ctx: Ctx, actor: Actor, threadId: string) {
     // Its work filter (ADR 0009) by name, apart from the channel-wide filters.
     const skipped = await workFilterSkip(ctx.sql, snap, w.id, th, actor);
     const okCh = chans.some((c) => c.id === ch.id);
-    const ok = okRun && !refuses && okWs && okCh && !skipped && !ceiling;
+    const lacks = environmentProblem(advert, pch?.run);
+    const ok = okRun && !refuses && okWs && okCh && !skipped && !ceiling && !lacks;
     // hard_concurrency (either way: this channel's own, or a claim that wrapper runs), as offer() counts it, and a thread
     // ranked ahead that the wrapper drains for.
     const hard = th.state === "ready" && ok && h.host_id ? await hardReason(ctx, snap, w.id, h.host_id, advert, ch, th, w.handle, actor) : null;
     // A hold on the thread's provider there (a usage limit, a sign-in failure), as offer() skips it.
-    const held = ok && h.host_id ? await holdReason(ctx, h.host_id, w.handle, th.run_key) : null;
+    const held = ok && h.host_id ? await holdReason(ctx, await holderOf(ctx.sql, h.host_id), w.handle, th.run_key) : null;
     if (hard) reasons.push(hard);
     else if (held) reasons.push(held);
     else if (ok) candidates.push(`@${w.handle}`);
-    else reasons.push(`@${w.handle}: ${[!okRun && `does not advertise ${th.run_key}`, refuses, !okWs && `no workspace ${th.run_workspace}`, skipped && `work_filter skips it: ${skipped}`, !okCh && !skipped && "channel filtered (kill, sensitive or dispatch)", ceiling].filter(Boolean).join("; ")}`);
+    else reasons.push(`@${w.handle}: ${[!okRun && `does not advertise ${th.run_key}`, refuses, !okWs && `no workspace ${th.run_workspace}`, lacks, skipped && `work_filter skips it: ${skipped}`, !okCh && !skipped && "channel filtered (kill, sensitive or dispatch)", ceiling].filter(Boolean).join("; ")}`);
   }
-  return { ...base, candidates, reasons, run: null };
+  return { ...base, environment: environmentOf(wrappers), candidates, reasons, run: null };
 }
 
+/** SQL: whether the wrapper `h` advertises this environment (`environmentProblem`), to pick the one of an agent's to name. The same for all when the step names none. */
+const advertises = (ctx: Ctx, run: Run | null | undefined) => {
+  const name = stepEnvironment(run);
+  return name === undefined ? ctx.sql`false::boolean` : ctx.sql`coalesce(h.adverts @> ${ctx.sql.json({ environments: [{ name }], ...(run?.prepares ? { prepares: true } : {}) })}, false)`;
+};
+
 /**
- * A wrapper's hold on a run's provider (provider_holds, as offer() reads it: heldProviders), in why's words, or null: a
+ * A holder's hold (`holderOf`) on a run's provider (provider_holds, as offer() reads it: heldProviders), in why's words, or null: a
  * usage limit or a sign-in failure, until its time, then probing (one run at a time until one gets through).
  */
-async function holdReason(ctx: Ctx, hostId: string, handle: string, runKey: string | null): Promise<string | null> {
+async function holdReason(ctx: Ctx, holder: string, handle: string, runKey: string | null): Promise<string | null> {
   const provider = runKey?.split(":")[0];
-  const hold = provider ? (await tx(ctx.sql, (t) => heldProviders(t, hostId))).find((x) => x.provider === provider) : undefined;
+  const hold = provider ? (await tx(ctx.sql, (t) => heldProviders(t, holder))).find((x) => x.provider === provider) : undefined;
   if (!provider || !hold) return null;
   const auth = hold.reason === "auth";
   if (hold.probing) return `@${handle} is probing ${provider} after ${auth ? "a sign-in failure" : "a usage limit"}: one run at a time there until one gets through`;
   return auth
-    ? `@${handle}'s ${provider} could not sign in: held there until ${hold.until.toISOString()} (sign it in again on that machine)`
+    ? `@${handle}'s ${provider} could not sign in: held there until ${hold.until.toISOString()} (${holder.startsWith("class:") ? "give its machines a key or login that works" : "sign it in again on that machine"})`
     : `@${handle}'s ${provider} account is on a usage hold until ${hold.until.toISOString()}`;
 }
 
@@ -286,7 +315,7 @@ async function hardReason(ctx: Ctx, snap: Snapshot, agentId: string, hostId: str
  * A staged run (ADR 0004): for whom, and everything that keeps that agent from starting it. The
  * provider holds and channel slots come from the same helpers offer() uses, so the two agree.
  */
-async function stagedRun(ctx: Ctx, snap: Awaited<ReturnType<typeof active>>, th: ThreadRow, viewer: Actor, options: RunOptions) {
+async function stagedRun(ctx: Ctx, snap: Awaited<ReturnType<typeof active>>, th: ThreadRow, viewer: Actor, options: RunOptions, pinnedRun: Run | null) {
   const a = snap.members.get(th.run_for!);
   const handle = a?.handle ?? th.run_for!;
   const blockers: string[] = [];
@@ -296,7 +325,7 @@ async function stagedRun(ctx: Ctx, snap: Awaited<ReturnType<typeof active>>, th:
     select h.id host_id, h.runner, h.adverts, h.draining_at, m.disabled_at,
            (select count(*)::int from claims c where c.member_id = m.id and c.kind in ('agent','script') and c.status in ('offered','active')) live
     from members m left join hosts h on h.member_id = m.id and h.pruned_at is null and (h.runner is not null) = ${cloud} where m.id = ${th.run_for}
-    order by (h.draining_at is null and h.adverts ? 'runs') desc nulls last, h.last_seen_at desc nulls last limit 1`;
+    order by (h.draining_at is null and h.adverts ? 'runs') desc nulls last, ${advertises(ctx, pinnedRun)} desc, h.last_seen_at desc nulls last limit 1`;
   if (!a) blockers.push(`@${handle} is no longer a member`);
   else if (h?.disabled_at) blockers.push(`@${handle} is suspended`);
   else if (cloud && !h?.runner) blockers.push(`@${handle} is on no cloud runner (agents: in ops/runners.yaml)`);
@@ -308,6 +337,8 @@ async function stagedRun(ctx: Ctx, snap: Awaited<ReturnType<typeof active>>, th:
     const refuses = th.run_key ? optionProblem(advert, th.run_key, options) : null;
     if (refuses) blockers.push(`@${handle}: ${refuses}`);
     if (th.run_workspace !== "_none" && !advert.workspaces.includes(th.run_workspace)) blockers.push(`@${handle} has no workspace ${th.run_workspace}`);
+    const lacks = environmentProblem(advert, pinnedRun);
+    if (lacks) blockers.push(`@${handle} ${lacks}`);
     const chans = await tx(ctx.sql, (t) => runChannels(t, snap, th.run_for!));
     const ch = snap.channels.get(th.channel_id);
     const waits = h.runner && ch ? await runnerWaits(ctx.sql, snap, h.runner, th.run_for!, ch, (await pinnedFor(ctx, snap, th.config_rev)).channels.get(th.channel_id), th) : null;
@@ -322,7 +353,7 @@ async function stagedRun(ctx: Ctx, snap: Awaited<ReturnType<typeof active>>, th:
     else if (owner) blockers.push(`@${handle}: ${owner}, and whoever staged it neither runs @${handle} nor administers the channel`);
     else if (!chans.some((c) => c.id === th.channel_id)) blockers.push(ch?.ops.paused ? "the channel is paused" : `@${handle} cannot run here now (kill switch, sensitive tree, read access or work_filter)`);
     if (!h.runner && th.run_mode !== "now" && h.live >= advert.capacity) blockers.push(`@${handle} is at capacity (${h.live}/${advert.capacity}): ${th.run_mode} starts when a slot frees`);
-    const held = h.host_id ? await holdReason(ctx, h.host_id, handle, th.run_key) : null;
+    const held = h.host_id ? await holdReason(ctx, await holderOf(ctx.sql, h.host_id), handle, th.run_key) : null;
     if (held) blockers.push(held);
     // hard_concurrency as why's wrapper lines say it: a cap the wrapper is at, or a thread ranked ahead it drains for.
     const hard = th.state === "ready" && ch && h.host_id ? await hardReason(ctx, snap, th.run_for!, h.host_id, advert, ch, th, handle, viewer) : null;
@@ -332,5 +363,5 @@ async function stagedRun(ctx: Ctx, snap: Awaited<ReturnType<typeof active>>, th:
       if (!slots.free) blockers.push(`${ch.path} has all ${ch.ops.max_concurrent} max_concurrent slots taken (${slots.held.join(", ") || "none free"}): the run starts when one frees`);
     }
   }
-  return { for: handle, mode: th.run_mode, at: th.run_at, by: snap.members.get(th.run_by ?? "")?.handle ?? null, blockers };
+  return { for: handle, mode: th.run_mode, at: th.run_at, by: snap.members.get(th.run_by ?? "")?.handle ?? null, blockers, adverts: h?.adverts ?? null };
 }

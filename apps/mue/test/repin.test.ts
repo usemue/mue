@@ -312,17 +312,6 @@ describe("repin", () => {
       expect((await w.offer(env.ctx, id("claude")))?.thread.id).toBe(th.id);
     });
 
-    test("a claim from before 0016 (no pin recorded), backfilled by 0017: no affinity after a workspace change", async () => {
-      const { th, q } = await parked("answer, upgraded", ASK, "question", "new-ws", async (thread) => {
-        await env.sql`update claims set config_rev = null, run_key = null, run_workspace = null where thread_id = ${thread}`;
-        await env.sql.unsafe(await Bun.file(new URL("../migrations/0017_claim_pin_backfill.sql", import.meta.url).pathname).text());
-        expect((await env.sql`select 1 from claims where thread_id = ${thread} and run_workspace = 'old-ws'`).length).toBe(1);
-      });
-      await w.answerAsk(env.ctx, ada, q.id, "yes");
-      expect(await affinity(th.id)).toBeNull();
-      expect((await w.offer(env.ctx, id("claude")))?.thread.id).toBe(th.id);
-    });
-
     test("control: a repin that keeps the run and workspace still prefers the last host after the answer", async () => {
       const { th, q } = await parked("answer, kept", ASK, "question", "old-ws");
       await w.answerAsk(env.ctx, ada, q.id, "yes");

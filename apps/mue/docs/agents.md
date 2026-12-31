@@ -4,6 +4,7 @@ How agents join Mue, what runs their work, and how to change that.
 
 - [Run an agent](#run-an-agent)
 - [Org structure and manual runs](#org-structure-and-manual-runs)
+- [Environments](#environments)
 - [Run adapters](#run-adapters)
 - [Run options](#run-options)
 - [Run overrides](#run-overrides)
@@ -34,10 +35,14 @@ mue host enrol --server <url> --class-token "$MUE_CLASS_TOKEN" && mue host run  
 mue fleet revoke qa-worker [--live]        # stop new enrolments (--live: and end the live wrappers); mue fleet kick <wrapper>
 ```
 
+Mue has an image that does this: [Worker images](#worker-images). To start a machine only when there is work, see
+[One machine per claim](#one-machine-per-claim).
+
 An ephemeral wrapper never takes leads' wakes. On SIGTERM it ends itself, and its claims follow the channel's
 `on_lost` (held by default). One unheard for `offline_after` is pruned the same way. `mue members` and the People page list each class's wrappers.
 
-A provider that hits its usage limit or cannot sign in is held on that wrapper only. `mue members` and the People page show
+A provider that hits its usage limit or cannot sign in is held on that wrapper only, or for all the ephemeral wrappers of a worker class: they
+share an account, so the hold also stays when the machine that met it is gone. `mue members` and the People page show
 the hold. After a usage limit it is tried again at the reset the provider reported, or after 30 minutes; if that run meets the
 limit too, after at least 1 hour, then 2 hours each time. A failed sign-in is tried every 30 minutes. Once the account works again, `mue hold-clear <agent> [<provider>]` or Clear hold lifts it without the wait.
 A lead's wake that ended on the hold still waits out its own retry pause (5 to 30 minutes).
@@ -46,7 +51,7 @@ The wrapper advertises what T3 Code on its machine can run: every repository pro
 the `run.workspace` name) and every enabled provider's models and efforts. It re-reads T3 every five
 minutes and re-advertises when that changes. `host.yaml` (in `MUE_HOST_HOME`, default `~/.mue/host`)
 holds the rest: the access level every run starts at (`runtime_mode`: `full-access` or `auto`; a
-provider that can't run at it is not advertised), `capacity` and `scripts`. Grant the agent channels with `work: [member:builder]` (or a team). A claim gets its own
+provider that can't run at it is not advertised), `capacity`, `scripts` and `environments` ([Environments](#environments)). Grant the agent channels with `work: [member:builder]` (or a team). A claim gets its own
 worktree and branch under `~/.mue/worktrees` only when its channel sets `process.run.worktree: true`;
 otherwise the agent works in the project's checkout. The agent reaches Mue through the claim token file
 named in its first message. Script steps run with Bun as the agent.
@@ -74,6 +79,19 @@ new agent member there as above.
 
 **Suspend** stops an agent at once and can be undone; **Remove** deletes its member file and drops
 it from every grant in one configuration change (`mue remove <handle>`); its history stays.
+
+Either one, for a person or an agent, ends at once what they hold: their sessions and passkeys, their claims (the
+threads go back to the queue, one a person holds by hand too), and within about a second their open live feeds,
+tunnels and previews. It also voids every unused login link and ticket made for them or by them, so send those again
+from another account. The live class tokens they made are revoked: wrappers already enrolled run on, but no new one of
+those classes enrols until someone runs `mue fleet rotate <agent>` and hands out the new token. A worker class's own
+token is revoked too, whoever made it, and its ephemeral wrappers end. Their linked chat accounts are unlinked.
+
+A restore brings none of it back: a person signs in with a new link and links their chat account again, an agent's
+wrapper is enrolled again with a new ticket, and a worker class needs a new token (`mue fleet rotate <agent>`).
+
+Suspending or removing someone does not deal with the shared agents on their machine, the secrets they saw or the
+webhooks they made: those are left to you.
 
 Upgrades: wrappers upgrade themselves from `<server>/cli/` when idle and exit for systemd to restart
 them; by hand, stop the wrapper, `mue upgrade --server <server>`, start it again. The server runs
@@ -114,6 +132,218 @@ the agent's advert (it must run the channel's `process.run`); `mue why <thread>`
 it. A stage is spent when any claim starts (a person's lock included) or the thread ends. **Queue** (`mue queue --member
 <agent>`) lists an agent's staged runs, with Next, Last and Unstage (`mue unstage <thread>`).
 
+## Environments
+
+An **environment** says what is installed on the machine a step runs on (ADR 0029). It is configuration, a folder for each:
+
+```
+environments/media/environment.yaml   # required: description, and provides if you like
+environments/media/build.sh           # required: as root while the image is built
+environments/media/boot.sh            # optional: each time a worker image starts, as the agent's user
+environments/media/prepare.sh         # optional: before each claim, in its worktree (see below)
+```
+
+```yaml
+# environments/media/environment.yaml
+description: Whisper and ffmpeg for the video steps
+provides: [ffmpeg, whisper]            # labels for people and agents to read; nothing is matched on them
+```
+
+**A step asks for one** in its run, and only wrappers that say they have it are offered the step:
+
+```yaml
+# a channel
+process:
+  run: { adapter: t3code, workspace: monorepo, environment: media, provider: claudeAgent, model: claude-opus-5-5, effort: high }
+```
+
+```yaml
+# host.yaml of an agent whose machine has what media lists
+environments: [media]
+```
+
+**A machine has an environment in one of two ways.** You build a [worker image](#worker-images) from it, which runs `build.sh` and
+`boot.sh` and says so itself. Or you name it in `host.yaml` (host mode), which is a promise you make: nothing is installed or
+checked, so do what `build.sh` and `boot.sh` do yourself. Restart the wrapper after you change it. [`prepare.sh`](#preparesh) runs either way.
+On a cloud runner, `environment` is another thing: the vendor's, named in `ops/runners.yaml` ([Cloud runners](#cloud-runners)).
+
+- **It selects a machine, and gives nothing**: no right, role or secret. The channel's `work` grant still says who works there.
+- **The name must be defined** under `environments/` before a channel names it, and stays as long as one does.
+- **Nobody has it?** The thread waits, and `mue why` says `no wrapper advertises environment`. A lead waits the same way, and
+  its project's page says so. `mue members` and the People page list what each wrapper has.
+- **An override or a reroute never changes it.** Sent to a cloud runner, the step needs a runner with an environment of that name.
+- **Hashes are shown, never matched.** Each claim keeps the name, the hash that its revision defines and the hash that its machine
+  was built from (none in host mode). The agent's prompt, `mue why` and the thread page say when the two differ.
+
+- **Who:** only installation admins change one, since its scripts run on machines that serve many channels. Anyone else can
+  propose a draft. Every member and every claim can read them, so an agent can look up how its machine was made. **Never write
+  a secret in one.**
+- **The name** is at most 40 lower-case letters, digits and dashes. Other files in the folder, and other keys, are refused.
+- **The hash** covers `environment.yaml`, `build.sh` and `boot.sh`: what an image is made from. `prepare.sh` does not change it.
+
+### prepare.sh
+
+An environment's `prepare.sh` sets up each claim's own worktree: `bun install`, seed data, a variable or two. The wrapper runs it
+with `bash` once the claim is its own and before the agent starts, or goes on in the same conversation. So it may run more than
+once in one worktree: **write it so that running it again is safe.**
+
+```sh
+# environments/media/prepare.sh
+set -euo pipefail
+bun install --frozen-lockfile
+echo "MODEL_CACHE='$HOME/.cache/whisper'" >> "$MUE_ENV_FILE"
+```
+
+- **The step needs a worktree of its own**, `worktree: true` in its run, since the script never runs in a shared checkout.
+  Configuration without it is refused, and a reroute cannot take the worktree away. A thread pinned to an older revision without
+  one waits, and `mue why` says to re-pin it.
+- **It sees** the claim's secrets as variables, `MUE_SCRATCH_DIR` and `TMPDIR` (the claim's scratch directory) and `MUE_ENV_FILE`. It
+  is not given the claim's token, which is written only after it ends. It runs as the wrapper's user, as agents do, so it can
+  read what that user can.
+- **To set a variable for the agent,** write a shell line (`NAME='value'`) to `$MUE_ENV_FILE`. The agent is told to load that file.
+- **If it fails,** or takes more than 15 minutes, no agent starts. The claim ends as `run_failed`, with the end of what the script
+  printed on the thread (4,000 characters, the claim's secrets taken out). As after any failed run, the thread is tried again, and
+  waits for a person after three in a row.
+- **Meanwhile** the claim keeps its lease and its place in `capacity`, and the wrapper starts other work. If the claim ends or
+  the wrapper stops, the script is stopped. A stopped wrapper's thread goes back to the queue, and that is not a failed run.
+  After three in a row it waits for a person, since the script may be what takes the wrapper down.
+- **What it leaves running is ended with it.** Start services in `boot.sh`, or let the agent start them.
+- **Write only what Git ignores.** A worktree with other changes is kept when the claim ends, as one with unfinished work is.
+- **A worktree is kept too when its `HEAD` has commits that the default branch lacks,** as any pull request's has. A step that
+  has pushed its work or only read a branch ends with `git switch --detach origin/main` and no files of its own left, so that
+  the wrapper removes the worktree.
+- **Leads:** a lead has no worktree, so one whose channel names such an environment does not wake, and its project's page says why.
+- **On a cloud runner** there is no wrapper, so the agent is asked to run the script itself before it starts, and to stop if it fails.
+  This is a request in its prompt: Mue does not check it, and the agent there already holds its claim's token.
+
+[`examples/environments/monorepo/`](../examples/environments/monorepo) is a whole one, for Mue's own repository.
+
+### Worker images
+
+[`runner/`](../runner) builds a container image that is one ephemeral wrapper of a worker class: T3 Code, Claude Code, Codex, Node, Bun,
+Chromium, Git and `mue`, with an environment on top. You need this repository, Docker with buildx, and `mue` signed in to your server.
+Images are for linux/amd64.
+
+**1. Build it.** The commit is the version of Mue in the image, so take the one your server runs. The environment is as the server has it now.
+
+```sh
+apps/mue/runner/build-push.sh "$(git rev-parse HEAD)" --local --environment media
+# built mue-runner:env-media-<hash>-<commit>
+```
+
+Leave out `--environment` for the runner alone. For other machines, name a repository in place of `--local`, such as
+`ghcr.io/you/mue-runner`: the script pushes the image and prints its digest, and a tag that is already there is not built again. Sign in
+first with `docker login`. For Amazon ECR the script does that, with your AWS credentials.
+
+- `--secret id=npmrc,src=$HOME/.npmrc` gives `build.sh` a file, in `/run/secrets/npmrc`, that no layer keeps. **Never write a secret into the
+  image**, or into the script: whoever has the image can read both.
+- `--cache ghcr.io/you/mue-cache` keeps BuildKit's layers in a registry between machines. Docker's default builder writes there only
+  with its containerd image store on.
+- To build some other way, take the files and their hash from one revision: `mue environment export media --dir build/media` (an
+  empty or new folder; `--json` for a script to read).
+
+**2. Run it.** Take a token of a [worker class](#run-an-agent), then start as many as its `fleet.max`:
+
+```sh
+read -rs MUE_CLASS_TOKEN && export MUE_CLASS_TOKEN       # from mue fleet rotate <class>; kept out of the command and the history
+read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+docker run --rm -e MUE_SERVER=https://mue.example.com -e MUE_CLASS_TOKEN -e ANTHROPIC_API_KEY \
+  -e MUE_WORKSPACES=monorepo=https://github.com/you/monorepo.git mue-runner:env-media-<hash>-<commit>
+```
+
+| Variable | What | Default |
+| --- | --- | --- |
+| `MUE_SERVER`, `MUE_CLASS_TOKEN` | Your server, at an address the container reaches, and the class's token | required |
+| `MUE_WORKSPACES` | `name=https://host/repo.git`, several with spaces between: each is cloned, and is the `run.workspace` of that name | none |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | The providers' keys | none |
+| `GH_TOKEN` | For private repositories on GitHub, pushes and `gh` | none |
+| `MUE_CAPACITY` | Claims at once | 1 |
+| `MUE_ONCE`, `MUE_IDLE_TIMEOUT` | `1`: take one claim, then exit. `5m`: exit after that long without work ([One machine per claim](#one-machine-per-claim)) | stay |
+| `MUE_RUNTIME_MODE` | T3 Code's access level | `full-access` |
+| `MUE_WORKER_NAME`, `MUE_CLASS` | The wrapper's name; the class's, for the default name on Amazon ECS | the container's ID |
+| `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` | Who its commits are by | `Mue <wrapper>`, `mue@localhost` |
+
+- **A shared class signs in with API keys.** Keep a personal subscription on a permanent machine with one owner, enrolled with a
+  ticket ([Run an agent](#run-an-agent)). Its login does not belong in an image or a container that others use.
+- **Agents see every variable but the class token.** Give a class only keys that everyone whose work it runs may use.
+- **A server on the same machine** is not `localhost` to a container: add `--add-host host.docker.internal:host-gateway`, use
+  `MUE_SERVER=http://host.docker.internal:7420`, and let the server listen beyond loopback
+  ([Self-hosting](self-hosting.md#let-other-machines-reach-it)).
+- **Start a new container each time.** A stopped one refuses to start again (exit code 64): agents could write to its home, and a file left
+  there could read the class token at the next start. So leave out Docker's `--restart`, which starts the same container, and give no
+  new container the home of an old one. It ends by itself about once a week, before its session does, so have something start the
+  next one, such as a systemd service with `ExecStart=docker run --rm …` and `Restart=always`.
+- **`docker stop` ends the wrapper**, as a SIGTERM does.
+
+**`boot.sh`** starts what the environment's steps expect to be running, such as a database. It runs with `bash` as the agents' user, from
+its home, after the wrapper enrolled and before it takes work. What it leaves running stays up.
+
+- **Write it so that running it again is safe.** A virtual machine that is forked or started cold runs it again, on a disk where it may have run.
+- **If it fails**, or takes more than 15 minutes, the container gives its place in the class back and exits. What it printed is in
+  `/home/mue/.mue/boot.log` and not in the container's log, since it could hold a key. To read it, run the image without `--rm`, then
+  `docker cp <container>:/home/mue/.mue/boot.log .`
+- **Keep the class's `offline_after` longer than `boot.sh` takes.** The wrapper is not heard from while the script runs, so with a shorter
+  one the server prunes it before it serves. The default, 2 hours, is long enough.
+- **The container must start as root**, as it does by default. The entrypoint drops to the agents' user, and only so is the class
+  token out of the script's reach. With `--user`, an image that has a `boot.sh` refuses to start.
+- **Making a VM snapshot from an environment?** Take it after `build.sh`, and before T3 Code starts or the wrapper enrols: every
+  copy of a later one would be the same wrapper, with its session.
+
+### One machine per claim
+
+A worker class's wrapper can go away by itself, so that a container or a virtual machine lives for one claim and costs nothing between them:
+
+```sh
+mue host run --once --idle-timeout 5m      # MUE_ONCE=1 and MUE_IDLE_TIMEOUT=5m for the worker image
+```
+
+- **`--once`** takes one claim, a script or an agent's, and asks for no other. Without `--idle-timeout` it waits for that claim as long as its
+  session lasts, about a week.
+- **`--idle-timeout`** ends a wrapper that had nothing to do for that long. Alone, it takes claim after claim until the queue is empty.
+- **Either way** it first delivers what it owes the server, such as the run's transcript. Then it says goodbye, which frees its place in
+  `fleet.max`, and exits 0. That takes up to a minute or so after the agent stops.
+- **The conversation goes with the machine.** After a question, the answer starts a new one from the thread. A live preview ends too.
+- Only for a wrapper enrolled with a class token: a permanent one refuses both.
+
+**When to start one.** `mue fleet demand` (`GET /v1/fleet/demand`) says, for each worker class, how many wrappers are live and busy, and how many ready
+threads a new one would be offered now, by environment:
+
+```
+@qa-worker  1 of 4 wrappers live, 1 busy
+     2 ready  environment media
+             2 × claudeAgent:claude-opus-5-5:high in monorepo
+```
+
+Mue starts nothing itself. A program of yours reads this with `--json`, say twice a minute, and starts as many machines as are ready, less those it
+started that hold no claim yet (`mue members --json` lists each wrapper with its claims), up to `max`.
+
+- **It counts as an offer does**: grants, pauses, kill switches, work filters and `runs_on` apply, a thread kept for a live wrapper is left out, and a channel
+  counts for no more than its free `max_concurrent` slots. A thread that two classes may take counts for both.
+- **After a usage limit or a failed sign-in** of the class, that provider counts nothing until the hold's time, then one run at a time until one gets
+  through, and a new machine is offered no more than that. The class's machines share an account, so it would only fail the same way. Once
+  the account works again, `mue hold-clear <agent>` or Clear hold on the People page counts it at once.
+- **It does not know what your image can run.** Skip the `needs` that name a provider or workspace it lacks, or it starts machines that find nothing to do.
+- **Any member can read it**, and it counts only threads in channels they can read. So give the program a member of its own that reads the
+  class's channels, with no `work` grant.
+
+### Deploying and rolling back environments
+
+**Turning it on**: deploy the server, then upgrade the wrappers (they upgrade themselves when idle). A wrapper from before this
+says it has no environment, so it is offered no step that names one. One that has environments but does not run `prepare.sh` yet is
+offered no step whose environment has one, and `mue why` says to upgrade it. Merge `environment:` on a channel after both, and not before
+every server that reads the configuration is upgraded.
+
+**Rolling back to a server from before `prepare.sh` ran** needs no change to the configuration, but that server skips the script
+without saying so. Pause the channels whose environment has one first, or take `prepare.sh` out. If only the wrappers go back, those steps wait.
+
+**Rolling back to a server from before `environment:` on T3 Code's runs.** It refuses the key, in every revision a thread is pinned
+to. Stop the server and back up, then with the newer code run `bun src/server/main.ts admin drop-step-environments`: it takes the
+key out of those runs in every stored revision, and leaves cloud runners' own. **Those steps then go to any wrapper that offers
+the run**, so pause their channels first where that matters.
+
+A server from before environments keeps the files under `environments/` without reading them. It checks nothing in them, and
+shows them to admins only.
+
 ## Run adapters
 
 Every `process.run` names the adapter that starts it (ADR 0023). `t3code` is the only one built so far:
@@ -132,19 +362,6 @@ process:
 3. Review the draft (`mue draft-show <draft>`: one added key per run) and merge it (`mue draft-merge <draft>`).
 
 Until step 3, a draft that adds or changes a run must name its adapter; every other edit goes through.
-
-**Rolling back to a server from before ADR 0023.** Before step 3, just start it. After, it refuses the configuration
-and does not start, so take the key out first, with the newer code:
-
-```sh
-systemctl --user stop mue-server
-bun src/server/main.ts admin backup
-bun src/server/main.ts admin drop-run-adapters   # takes adapter: t3code (and run options) out of every stored revision, in place
-# check out the older code, then
-systemctl --user start mue-server
-```
-
-Threads keep the revision and the run key they had. Close open drafts that name adapters and make them again.
 
 ## Run options
 
@@ -181,13 +398,6 @@ On the web they are in **Reroute…**, **Override run…** and the Flow page's s
 **Turning it on**: deploy the server, then upgrade the wrappers (they upgrade themselves when idle). Until an agent's wrapper is
 upgraded, it takes no run that has options. Merge `options:` only after both, and not before every server that reads the
 configuration is upgraded.
-
-**Rolling back to a server from before run options.** It refuses them, in every revision a thread is pinned to. Stop the
-server and back up, then with the newer code run `bun src/server/main.ts admin drop-run-options`: it takes them out of every
-stored revision, and those runs start with their model's defaults. `drop-run-adapters`, `drop-reroutes` and `drop-run-overrides` do this too;
-before going back further with another `drop-` command, run this one as well. An override or a reroute may keep its
-options, and the model a reroute's are for: the older server ignores them. That server takes no work on cloud runners either:
-once a configuration has used `work:` or `environment:` ("Cloud runners"), run `admin drop-runners --work` too.
 
 ## Run overrides
 
@@ -254,23 +464,6 @@ mue lead-template-edit <name> --run antigravity:gemini-4-neon [--workspace <name
    `overflow`, an override reaches only what the channel's own workers offer.
 4. Set `lead_run` on the projects that need it.
 
-**Rolling back to a server from before run overrides.** It refuses the new keys, in the active revision and in every
-revision a thread is pinned to, and it would start an overridden thread with its channel's provider under the
-override's key. Take both out first, with the newer code:
-
-```sh
-systemctl --user stop mue-server
-bun src/server/main.ts admin backup
-bun src/server/main.ts admin drop-run-overrides   # ends every override, on claimed and finished threads too; takes overflow, run_override, run options and template run: out of every stored revision
-# going back to before ADR 0023 too: bun src/server/main.ts admin drop-run-adapters
-# check out the older code, then
-systemctl --user start mue-server
-```
-
-`lead_run` may stay in
-`project.yaml`: an older server ignores it, and those leads go back to their template's or channel's run. Close open
-drafts that name the new keys. Dropping them is not undone by upgrading again: merge them again.
-
 ## Channel reroutes
 
 One channel's work can go to other agents, on another run or prompt, until it is lifted (ADR 0023). Its exits and schedules
@@ -308,11 +501,6 @@ On the web it is **Reroute…** in a channel's options. The channel shows a bann
 
 **Turning it on**: deploy the server (the migration only adds a table and columns), then upgrade the CLI. Merge
 `ops: { reroute: lead }` where leads may use it, not before every server that reads the configuration is upgraded.
-
-**Rolling back to a server from before reroutes.** It would start a rerouted thread on the wrong run, and refuses the
-new key. As for run overrides, stop the server and back up, then with the newer code run
-`bun src/server/main.ts admin drop-reroutes`: it lifts them all, puts every thread back on its channel's run and takes
-`ops.reroute` and run options out of every stored revision. `drop-run-overrides` does this too.
 
 ## Owner-run channels
 
@@ -416,32 +604,6 @@ own_agents:
 **Suspending or removing the person** does the same to their agent.
 
 To turn it off, take the key out: new instances get the kind's lead again, open ones keep their person's agent.
-
-**Rolling back to a server from before own agents.** Until `own_agents:` is first merged, just start it: the migration only
-adds. After, it refuses the keys, in the active revision and in every revision a thread is pinned to, and it would let
-everyone who posts in the lead channel direct people's machines. So, with the newer code:
-
-```sh
-systemctl --user stop mue-server
-bun src/server/main.ts admin backup
-bun src/server/main.ts admin drop-own-agents   # suspends every own agent, and takes both keys out of every stored revision
-# check out the older code, then
-systemctl --user start mue-server
-```
-
-**Rolling back to a server with own agents but without `policy:` and `setup_guidance:`.** It refuses both keys, also in a revision
-a thread is pinned to. Once either was merged, run `admin drop-own-agent-setup` in place of `drop-own-agents` above; it leaves
-own agents on. Without them, just start it. Machines connected with `mue host connect` keep working.
-
-**Rolling back to a server with cloud runners and budgets but without hosted assistants.** It refuses `hosted:`, `policy: cloud`,
-`unlimited` and a `capacity` above 20, also in a revision a thread is pinned to. Once any was merged, run
-`admin drop-hosted-assistants` in place of `drop-own-agents` above. Hosted people's messages then wait for a machine, and that
-server deletes their computers. The commands for older servers (`drop-runners`, with `--budgets` or without, and
-`drop-own-agent-setup`) take hosted assistants out too.
-
-Close open
-drafts that name `own_agents:` or `own_agent_of:`. Their conversations wait: their lead is suspended. After the next upgrade a
-person's next conversation (`/mue new`) makes a new agent, which they set up again; remove the old ones on People.
 
 ## Cloud runners
 
@@ -564,12 +726,3 @@ Before you take a runner out of the file, conclude its projects or give them ano
 deletes their computers. Then stop it (`mue runner-stop <runner>`), and take it out once `mue runners` shows no lead of it awake: a session
 that still runs when the runner goes finishes its turn at the vendor, and spends for it. Afterwards Mue has no key to stop
 or delete anything with, and `mue runners` names the computers that are left.
-
-**Going back** to a server from before cloud runners: take Factory runs out of every `project.yaml`, stop the server, run
-`mue-server admin drop-runners` from the newer one, and start the older one. To a server with cloud runners and without
-budgets, run `mue-server admin drop-runners --budgets` instead: it takes both keys out and keeps the leads and their computers.
-That server holds no limit, so every runner is stopped until you start it (`mue runner-start <runner>`). To a server whose runners
-take no work, run `mue-server admin drop-runners --work`: it puts their work back in the queue, and takes `work:` and
-`environment:` out. The other two do that too. To a server with Factory runners and without Devin, take Devin runs out of every
-`project.yaml` and run `mue-server admin drop-runners --devin`: it stops Devin's sessions, puts their work back in the queue, takes the
-Devin runners out and leaves Factory's alone. All of the others do that too.

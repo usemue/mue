@@ -1,16 +1,16 @@
-// Runs name their adapter (ADR 0023): run keys, the one resolver, what new configuration may leave out, the draft that
-// names every run, and the rollback that takes the names out again.
+// Runs name their adapter (ADR 0023): run keys, the one resolver, what new configuration may leave out, and the
+// draft that names every run.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { parse } from "yaml";
 import type { Actor } from "../src/domain/access.ts";
-import { canonical, compile, ConfigError, contentHash, type Files } from "../src/domain/config.ts";
+import { compile, ConfigError, contentHash, type Files } from "../src/domain/config.ts";
 import { stepFingerprint } from "../src/domain/prompt.ts";
-import { changedRuns, dropAdapter, nameAdapter } from "../src/domain/run-adapters.ts";
+import { changedRuns, nameAdapter } from "../src/domain/run-adapters.ts";
 import { parseRunKey, RUN_KEY, runFieldsKey, runKeysFor } from "../src/domain/run-key.ts";
 import { BUILT_ADAPTERS, effectiveRun, readLeadRun, readRun, runKey, type Run, type RunLayer } from "../src/domain/runs.ts";
 import type { RunSpec } from "../src/schema/config.ts";
 import { issueTicket } from "../src/server/auth.ts";
-import { active, adaptersDraft, createDraft, dropRunAdapters, mergeDraft, snapshotFor } from "../src/server/config.ts";
+import { active, adaptersDraft, createDraft, mergeDraft } from "../src/server/config.ts";
 import type { Ctx } from "../src/server/context.ts";
 import { buildApp } from "../src/server/http.ts";
 import { seedFiles } from "../src/server/seed.ts";
@@ -171,59 +171,28 @@ describe("the compiler", () => {
   });
 });
 
-describe("naming and dropping the adapter in a file's text", () => {
+describe("naming the adapter in a file's text", () => {
   const named = (text: string) => {
     const out = nameAdapter(text)!;
     expect(parse(out).process.run).toEqual({ adapter: "t3code", ...parse(text).process.run });
     return out;
   };
-  test("every hand-written shape gains one line or one key, and gives it back unchanged", () => {
+  test("every hand-written shape gains one line or one key", () => {
     const shapes: [string, string][] = [
       ["process:\n  run: { workspace: a, provider: b, model: c } # why\n", "process:\n  run: { adapter: t3code, workspace: a, provider: b, model: c } # why\n"],
       ["process:\n  run:\n    {\n      workspace: a,\n      provider: b,\n      model: c\n    }\n", "process:\n  run:\n    {\n      adapter: t3code,\n      workspace: a,\n      provider: b,\n      model: c\n    }\n"],
       ["# top\nprocess:\n  run:\n    # the model\n    workspace: a\n    provider: b # T3\n    model: c\n  exits: {}\n", "# top\nprocess:\n  run:\n    # the model\n    adapter: t3code\n    workspace: a\n    provider: b # T3\n    model: c\n  exits: {}\n"],
       ['{"process":{"run":{"workspace":"a","provider":"b","model":"c"}}}', '{"process":{"run":{adapter: t3code, "workspace":"a","provider":"b","model":"c"}}}'],
     ];
-    for (const [before, after] of shapes) {
-      expect(named(before)).toBe(after);
-      expect(dropAdapter(after)).toBe(before);
-    }
+    for (const [before, after] of shapes) expect(named(before)).toBe(after);
   });
   test("a shape the text edit cannot handle is written out again with the same meaning", () => {
-    const alias = "x: &r { workspace: a, provider: b, model: c }\nprocess:\n  run: *r\n";
-    expect(parse(dropAdapter(named(alias))!)).toEqual(parse(alias));
-    const last = "process:\n  run: { workspace: a, provider: b, model: c, adapter: t3code, options: {} }\n";
-    expect(parse(dropAdapter(last)!).process.run).toEqual({ workspace: "a", provider: "b", model: "c" });
+    named("x: &r { workspace: a, provider: b, model: c }\nprocess:\n  run: *r\n");
   });
-  test("the drop takes out the entry only: a comment beside it stays, wherever the entry is", () => {
-    const shapes: [string, string][] = [
-      ["process:\n  run:\n    adapter: t3code\n    # why this model\n    model: a\n", "process:\n  run:\n    # why this model\n    model: a\n"],
-      ["process:\n  run:\n    adapter: t3code # ours\n    model: a\n", "process:\n  run:\n     # ours\n    model: a\n"],
-      ["process:\n  run:\n    model: a # why\n    # the runner\n    adapter: t3code\n  exits: {}\n", "process:\n  run:\n    model: a # why\n    # the runner\n  exits: {}\n"],
-      ["process:\n  run:\n    adapter: t3code\n    # none yet\n    options: {}\n    # why\n    model: a\n", "process:\n  run:\n    # none yet\n    # why\n    model: a\n"],
-      ["process:\n  run: { adapter: t3code, # why\n    model: a }\n", "process:\n  run: {  # why\n    model: a }\n"],
-      ["process:\n  run: { model: a, adapter: t3code, options: {} } # why\n", "process:\n  run: { model: a } # why\n"],
-      ["process:\n  run:\n    # the base's\n    options: {}\n", "process:\n  run:\n    # the base's\n    {}\n"],
-    ];
-    for (const [before, after] of shapes) expect(dropAdapter(before)).toBe(after);
-  });
-  test("options go from a run that takes its adapter from a base too, so an older server reads both", () => {
-    const files: Files = {
-      "channels/_agent.yaml": "process:\n  run: { adapter: t3code, workspace: a, provider: b, model: c }\n",
-      "channels/a/channel.yaml": "extends: ../_agent.yaml\nprocess:\n  run: { options: {} }\n",
-      "channels/b/channel.yaml": "extends: ../_agent.yaml\nprocess:\n  run: { model: d, options: {} }\n",
-    };
-    const out = changedRuns(files, dropAdapter);
-    expect(Object.fromEntries(Object.entries(out).map(([p, t]) => [p, parse(t).process.run]))).toEqual({
-      "channels/_agent.yaml": { workspace: "a", provider: "b", model: "c" }, "channels/a/channel.yaml": {}, "channels/b/channel.yaml": { model: "d" },
-    });
-    expect(changedRuns({ ...files, ...out }, dropAdapter)).toEqual({});
-  });
-  test("nothing to do: no run, a script, one already named, another adapter to drop", () => {
+  test("nothing to do: no run, a script, one already named", () => {
     for (const t of ["title: x\n", "process:\n  script: run.ts\n", "process:\n  run: { adapter: factory, model: c, options: {} }\n"]) {
-      expect([nameAdapter(t), dropAdapter(t)]).toEqual([null, null]);
+      expect(nameAdapter(t)).toBeNull();
     }
-    expect(dropAdapter("process:\n  run: { workspace: a, provider: b, model: c }\n")).toBeNull();
   });
   test("bases count, other files do not, and one that is not YAML is left alone", () => {
     const run = "process:\n  run: { workspace: a, provider: b, model: c }\n";
@@ -231,11 +200,6 @@ describe("naming and dropping the adapter in a file's text", () => {
     expect(Object.keys(out).sort()).toEqual(["channels/_agent.yaml", "channels/a/channel.yaml"]);
   });
   test("a file that parses and cannot be rewritten is an error naming it, not skipped", () => {
-    const run = "process:\n  run: { adapter: &a t3code, model: m }\ntitle: *a\n";
-    // The second would parse, with `title` reading the earlier anchor.
-    for (const text of [run, `purpose: &a hi\n${run}`]) {
-      expect(() => changedRuns({ "channels/a/channel.yaml": text }, dropAdapter)).toThrow("channels/a/channel.yaml: ");
-    }
     expect(() => changedRuns({ "channels/_a.yaml": "process:\n  run: &r {}\n  exits: *r\n" }, nameAdapter)).toThrow("channels/_a.yaml: ");
   });
 });
@@ -272,7 +236,7 @@ describe("on a server whose configuration is from before", () => {
     await apply({ [CH]: shop(NEW), "people/members/zed.yaml": "id: mb_adapterzed\nname: Zed\nkind: human\nrole: member\n" });
     // The revision as an older server stored it.
     const cur = await active(env.ctx);
-    before = { ...cur.files, ...changedRuns(cur.files, dropAdapter) };
+    before = { ...cur.files, ...changedRuns(cur.files, (text) => text.replace(/\badapter: t3code(,\s*|\n\s*)/g, "")) };
     await env.sql`insert into config_revisions (id, parent_id, files, content_hash) values ('cf_before', ${cur.rev}, ${env.sql.json(before as never)}, ${contentHash(before)})`;
     await env.sql`update config_active set revision_id = 'cf_before'`;
     adaToken = await token(ada.memberId);
@@ -330,37 +294,6 @@ describe("on a server whose configuration is from before", () => {
     const o = await w.offer(env.ctx, env.snap.byHandle.get("claude")!);
     expect(o?.thread).toMatchObject({ id: pinned.id, config_rev: pinned.config_rev });
     expect(o?.run).toEqual({ workspace: "monorepo", provider: "claudeAgent", model: "claude-opus-5-5", effort: "high", worktree: false });
-  });
-
-  test("a run the rollback cannot rewrite stops it, and every revision stays as it was", async () => {
-    const files = { ...(await active(env.ctx)).files };
-    files[CH] = `${shop(NEW.replace("t3code", "&a t3code")).replace("title: Shop\n", "")}title: *a\n`;
-    const rows = () => env.sql`select id, files, content_hash from config_revisions order by number`;
-    compile("cf_anchor", files);
-    await env.sql`insert into config_revisions (id, files, content_hash) values ('cf_anchor', ${env.sql.json(files as never)}, ${contentHash(files)})`;
-    const stored = await rows();
-    await expect(dropRunAdapters(env.ctx)).rejects.toThrow(`${CH}: `);
-    expect(await rows()).toEqual(stored);
-    await env.sql`delete from config_revisions where id = 'cf_anchor'`;
-  });
-
-  test("the rollback takes the key out of every stored revision, so an older server reads them all, and changes no meaning", async () => {
-    const pinned = await w.postRoot(env.ctx, ada, "shop", { title: "after it", body: "" });
-    const old = await keys();
-    const named = await env.sql<{ id: string }[]>`select id from config_revisions where files::text like '%adapter: t3code%'`;
-    expect(named.length).toBeGreaterThan(1);
-
-    expect(await dropRunAdapters(env.ctx)).toEqual({ revisions: named.length });
-    env.ctx.snapshots.clear();
-    const rows = await env.sql<{ id: string; files: Files; content_hash: string }[]>`select id, files, content_hash from config_revisions`;
-    for (const r of rows) {
-      expect(Object.keys(changedRuns(r.files, dropAdapter))).toEqual([]);
-      expect(r.content_hash).toBe(contentHash(r.files));
-    }
-    expect(await keys()).toEqual(old);
-    expect((await snapshotFor(env.ctx, pinned.config_rev)).channels.get("ch_shop")?.runKey).toBe(pinned.run_key);
-    expect(canonical((await active(env.ctx)).files[CH])).toBe(canonical(before[CH]));
-    expect(await dropRunAdapters(env.ctx)).toEqual({ revisions: 0 });
   });
 });
 

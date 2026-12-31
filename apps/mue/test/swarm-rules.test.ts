@@ -22,6 +22,8 @@ const seatOf = async (h: string, thread: string) => (await show(h)).seats.find((
 const pausedOf = async (thread: string) => (await env.sql<{ paused: string | null }[]>`select paused from swarm_threads where thread_id = ${thread}`)[0]!.paused;
 const noDeadlocks = (results: PromiseSettledResult<unknown>[]) =>
   expect(results.filter((x) => x.status === "rejected" && ["40P01", "55P03"].includes((x.reason as { code?: string }).code ?? ""))).toEqual([]);
+/** The limit of a test that sets up and races several rounds: under a second alone, close to 30 s on a busy machine. */
+const RACE_MS = 120_000;
 /** Hold the swarm row as a verb does (`for no key update`, L14), while `fn` runs. */
 async function holding<T>(h: string, fn: () => Promise<T>): Promise<T> {
   const conn = await env.sql.reserve();
@@ -68,7 +70,7 @@ describe("L14: verbs take the swarm row first, hooks never wait on it", () => {
     } finally {
       RETRYABLE.add("40P01");
     }
-  });
+  }, RACE_MS);
 
   test("cancel --cascade on a huddle racing spending seat beats and an Adjust never deadlocks (none retried away)", async () => {
     RETRYABLE.delete("40P01");
@@ -96,7 +98,7 @@ describe("L14: verbs take the swarm row first, hooks never wait on it", () => {
     } finally {
       RETRYABLE.add("40P01");
     }
-  });
+  }, RACE_MS);
 
   test("an exit racing a pausing beat never deadlocks (none retried away)", async () => {
     RETRYABLE.delete("40P01");
@@ -112,7 +114,7 @@ describe("L14: verbs take the swarm row first, hooks never wait on it", () => {
     } finally {
       RETRYABLE.add("40P01");
     }
-  });
+  }, RACE_MS);
 
   test("a beat over its limit while a verb holds the swarm row still pauses the seat, and tells the board without the swarm's sequence", async () => {
     const h = await huddle("Held budget");

@@ -37,7 +37,7 @@ export interface Design {
   /** A router's path, for the experiment page (ADR 0008). */
   experiment?: string | null;
 }
-export interface Advert { runs: AdvertRun[]; workspaces: string[]; runtime_mode?: string }
+export interface Advert { runs: AdvertRun[]; workspaces: string[]; runtime_mode?: string; environments?: { name: string }[]; runner?: string }
 export interface MemberInfo { id: string; handle: string; name: string; kind: "human" | "agent"; teams: string[]; disabled: boolean; own_agent_of?: string | null; wrapper?: { advert: Partial<Advert> | null } | null }
 export interface Members { members: MemberInfo[]; teams: { name: string; title: string }[] }
 
@@ -71,7 +71,9 @@ function agentsFor(principals: readonly string[], members: readonly MemberInfo[]
   return members.filter((m) => m.kind === "agent" && !m.disabled && principals.some((p) =>
     (!m.own_agent_of && (p === "all" || p === "kind:agent")) || p === `member:${m.handle}` || (p.startsWith("team:") && m.teams.includes(p.slice(5)))));
 }
-const runsModel = (m: MemberInfo, run: RunEdit) => !!m.wrapper?.advert?.runs?.some((r) => r.provider === run.provider && r.model === run.model && !optionProblem({ runs: [{ ...r, efforts: ["default"] }] }, runFieldsKey({ ...run, effort: "default" }), run.options ?? {}));
+/** Whether its machine has the environment the run names (ADR 0029); a cloud runner's are not in its advert. */
+const hasEnvironment = (m: MemberInfo, run: RunEdit) => !run.environment || !!m.wrapper?.advert?.runner || !!m.wrapper?.advert?.environments?.some((e) => e.name === run.environment);
+const runsModel = (m: MemberInfo, run: RunEdit) => hasEnvironment(m, run) && !!m.wrapper?.advert?.runs?.some((r) => r.provider === run.provider && r.model === run.model && !optionProblem({ runs: [{ ...r, efforts: ["default"] }] }, runFieldsKey({ ...run, effort: "default" }), run.options ?? {}));
 
 export function Inspector(props: {
   row: ChannelRow;
@@ -169,7 +171,7 @@ export function Inspector(props: {
     const m = members().find((y) => y.handle === x.slice(7));
     if (!m || m.kind !== "agent") return null;
     if (!m.wrapper?.advert) return { ok: false, text: "has not connected yet" };
-    return runsModel(m, r) ? { ok: true, text: `runs ${r.model}` } : { ok: false, text: `doesn't run ${r.model}` };
+    return runsModel(m, r) ? { ok: true, text: `runs ${r.model}` } : { ok: false, text: hasEnvironment(m, r) ? `doesn't run ${r.model}` : `has no environment ${r.environment}` };
   };
   const candidates = createMemo(() => {
     const taken = new Set(workers());
@@ -297,9 +299,10 @@ export function Inspector(props: {
                 </label>
                 <label class="check fi-check"><input type="checkbox" checked={!!r().worktree} onChange={(e) => setRun({ worktree: e.currentTarget.checked })} />Own git worktree</label>
               </div>
+              <Show when={r().environment}><p class="fi-note">Environment: {r().environment}.</p></Show>
               <Show when={!d().run_own && d().run && !p().run}><p class="fi-note">Set by the channel's base file; saving gives this channel its own.</p></Show>
               <p class={runners().length ? "fi-note ok" : "fi-note warn"}>
-                {runners().length ? `Run by ${runners().map((m) => `@${m.handle}`).join(", ")}.` : allowed().length ? `None of the agents allowed here runs ${r().model}${Object.keys(r().options ?? {}).length ? " with these options" : ""}.` : "No agent may work here yet: add one under Workers."}
+                {runners().length ? `Run by ${runners().map((m) => `@${m.handle}`).join(", ")}.` : allowed().length ? `None of the agents allowed here runs ${r().model}${Object.keys(r().options ?? {}).length ? " with these options" : ""}${r().environment ? ` in environment ${r().environment}` : ""}.` : "No agent may work here yet: add one under Workers."}
               </p>
             </div>
           )}</Show>

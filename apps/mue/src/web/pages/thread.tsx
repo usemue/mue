@@ -325,6 +325,7 @@ function WhyPanel(props: { id: string; rev: number; onRepin?: (() => Promise<unk
             </>
           )}</Show>
           <Show when={w().layer}>{(l) => <RunChoice layer={l()} />}</Show>
+          <Show when={w().environment}>{(e) => <div>Environment <code>{e().name}</code>, {e().hash ? <>pinned definition <code>{e().hash.slice(0, 12)}</code></> : "not defined in the pinned configuration"}<For each={e().on}>{(x: { agent: string; state: string }) => <div>@{x.agent}: {x.state}</div>}</For></div>}</Show>
           <Show when={w().reroute}>{(r) => <RerouteNote reroute={r()} />}</Show>
           <For each={w().candidates}>{(c: string) => <div class="ok" role="status">✓ {c}</div>}</For>
           <For each={w().reasons}>{(r: string) => <div>✗ {r}</div>}</For>
@@ -589,12 +590,12 @@ export function ThreadPage() {
   const HistoryNavigation = (props: { bottom?: boolean }) => (
     <Show when={before() || data()?.older}>
       <nav ref={(el) => { if (!props.bottom) historyNavigation = el; }} class="actions" aria-label={props.bottom ? "Message history at end" : "Message history"}>
-        <Show when={props.bottom && !res.loading}><span class="muted small history-context">{before() ? "Earlier" : "Latest"} {data()?.messages.length} messages</span></Show>
-        <Show when={props.bottom && !res.loading && historyPosition()}><span class="muted small">{historyPosition()}</span></Show>
+        <Show when={props.bottom}><span class="muted small history-context">{before() ? "Earlier" : "Latest"} {data()?.messages.length} messages</span></Show>
+        <Show when={props.bottom && historyPosition()}><span class="muted small">{historyPosition()}</span></Show>
         <Show when={data()?.older}><a class="btn ghost small" href={`/t/${id()}?before=${encodeURIComponent(data()!.older)}`}>Older messages</a></Show>
         <Show when={before()}><a class="btn ghost small" href={`/t/${id()}`}>Latest messages</a></Show>
         <Show when={!before() && !props.bottom}><button class="btn ghost small" disabled={res.loading} onClick={focusNewest}>Jump to newest message</button></Show>
-        <Show when={props.bottom && !res.loading && historyRange()}><span class="muted small">Messages dated: {historyRange()}</span></Show>
+        <Show when={props.bottom && historyRange()}><span class="muted small">Messages dated: {historyRange()}</span></Show>
       </nav>
     </Show>
   );
@@ -746,7 +747,7 @@ export function ThreadPage() {
                 <Show when={d().thread.trust === "untrusted"}><span class="chip st-failed">untrusted</span></Show>
                 <Show when={d().channel.runs_on === "owner"}><span class="chip" title="This channel runs each thread on its lineage owner's own agents">{d().owner?.id ? `Runs on @${d().owner.handle}'s agents` : "Runs on pooled agents"}</span></Show>
                 <span class="thread-meta-end">
-                  <details class="channel-details thread-details"><summary aria-label="Thread details">Details</summary><div>Started by @{d().thread.author.handle} · Owner @{d().owner.handle}<Show when={d().claim}><br />Held by @{d().claim.member.handle} · {ago(d().claim.created_at)}<Show when={d().claim.kind === "human"}> · Person</Show></Show><br />Priority {d().thread.eff_prio} · Configuration r{d().config.number}<Show when={d().run_layer}>{(l) => <RunChoice layer={l()} />}</Show><Show when={d().reroute}>{(r) => <RerouteNote reroute={r()} />}</Show><Show when={!d().run_layer && !d().reroute}><br /></Show>Thread ID: {d().thread.id}<Show when={d().thread.exit}><br />Outcome: {d().thread.exit.replace(/_/g, " ")}</Show><Show when={d().claim?.t3_thread_id}><br />Agent session: {d().claim.t3_thread_id}</Show><Show when={d().claims?.find((c: any) => c.runtime_ref)?.runtime_ref}>{(r) => <><br /><a href={r().url} target="_blank" rel="noopener noreferrer">Open its cloud session</a></>}</Show><details class="exits-help"><summary>Command line</summary><pre>{d().exits_help}</pre></details></div></details>
+                  <details class="channel-details thread-details"><summary aria-label="Thread details">Details</summary><div>Started by @{d().thread.author.handle} · Owner @{d().owner.handle}<Show when={d().claim}><br />Held by @{d().claim.member.handle} · {ago(d().claim.created_at)}<Show when={d().claim.kind === "human"}> · Person</Show><Show when={d().claim.environment}>{(e) => <><br />Environment {e().name}: {e().state}</>}</Show></Show><br />Priority {d().thread.eff_prio} · Configuration r{d().config.number}<Show when={d().run_layer}>{(l) => <RunChoice layer={l()} />}</Show><Show when={d().reroute}>{(r) => <RerouteNote reroute={r()} />}</Show><Show when={!d().run_layer && !d().reroute}><br /></Show>Thread ID: {d().thread.id}<Show when={d().thread.exit}><br />Outcome: {d().thread.exit.replace(/_/g, " ")}</Show><Show when={d().claim?.t3_thread_id}><br />Agent session: {d().claim.t3_thread_id}</Show><Show when={d().claims?.find((c: any) => c.runtime_ref)?.runtime_ref}>{(r) => <><br /><a href={r().url} target="_blank" rel="noopener noreferrer">Open its cloud session</a></>}</Show><details class="exits-help"><summary>Command line</summary><pre>{d().exits_help}</pre></details></div></details>
                 </span>
                 <Show when={cards.may() && d().email?.started_by}>{(from) => <SenderLine cards={cards} address={from()} />}</Show>
               </div>
@@ -818,9 +819,10 @@ export function ThreadPage() {
             <HuddleLayout h={huddle}>
             <div class="conversation" ref={conversation}>
               <HistoryNavigation />
-              <div class="muted small" role="status" aria-live="polite">{res.loading ? "Loading messages…" : before() || d().older ? `Showing ${d().messages.length} ${before() ? "earlier" : "latest"} messages.` : ""}</div>
-              <Show when={!res.loading && (before() || d().older) && historyPosition()}><div class="muted small">{historyPosition()}</div></Show>
-              <Show when={!res.loading && (before() || d().older) && historyRange()}><div class="muted small">Messages dated: {historyRange()}</div></Show>
+              {/* No word of loading: with messages on the page it is a live update being read, and a line that comes and goes moves them. */}
+              <div class="muted small" role="status" aria-live="polite">{before() || d().older ? `Showing ${d().messages.length} ${before() ? "earlier" : "latest"} messages.` : ""}</div>
+              <Show when={(before() || d().older) && historyPosition()}><div class="muted small">{historyPosition()}</div></Show>
+              <Show when={(before() || d().older) && historyRange()}><div class="muted small">Messages dated: {historyRange()}</div></Show>
               <Show when={timeline().hidden}><p class="muted small mail-filter-note" role="status">Showing email only: {timeline().hidden} member and agent post{timeline().hidden === 1 ? "" : "s"} hidden. <button type="button" class="link small" onClick={() => email.setFilter("all")}>Show all</button></p></Show>
               {/* Mail, drafts and follow-up rows (ADR 0019, P2a) in time order among the posts, keyed so a card keeps its state. */}
               <For each={timelineKeys()}>{(k) => {
@@ -857,7 +859,7 @@ export function ThreadPage() {
                 <summary class="muted small">Runs ({d().claims.filter((c: any) => c.run_summary).length})</summary>
                 <For each={d().claims.filter((c: any) => c.run_summary)}>{(c: any) => (
                   <div class="card">
-                    <div class="card-head"><span class="strong">@{c.member.handle}</span><span class="muted small">{c.end_reason ?? c.status} · {ago(c.ended_at ?? c.created_at)}<Show when={c.transcript_level}> · transcript: {c.transcript_level}</Show><Show when={c.reroute}> · under @{c.reroute.by}'s reroute: {c.reroute.reason}</Show></span>
+                    <div class="card-head"><span class="strong">@{c.member.handle}</span><span class="muted small">{c.end_reason ?? c.status} · {ago(c.ended_at ?? c.created_at)}<Show when={c.transcript_level}> · transcript: {c.transcript_level}</Show><Show when={c.reroute}> · under @{c.reroute.by}'s reroute: {c.reroute.reason}</Show><Show when={c.environment}> · environment {c.environment.name}: {c.environment.state}</Show></span>
                       <Show when={c.has_transcript}><a class="small" href={`/runs/${c.id}/transcript`} target="_blank">transcript</a></Show>
                     </div>
                     <div class="md" innerHTML={markdown(c.run_summary)} />

@@ -311,3 +311,21 @@ describe("round 2: page_shared and doc_id_retired on PUT and batch name only wha
     });
   }
 });
+
+test("a hidden file's name with a NUL after it is no other name for it: git and the disk would stop at the NUL", async () => {
+  const path = "docs/sec/restore-stale/pay.md", named = `${path}\0`;
+  const before = await (await repo()).read(path);
+  expect(before).toContain(SECRET);
+  for (const [method, url, body] of [
+    ["GET", `/v1/docs/file?path=${encodeURIComponent(named)}`, undefined],
+    ["GET", `/v1/docs/diff?path=${encodeURIComponent(named)}&from=r1`, undefined],
+    ["PUT", "/v1/docs/file", { path: named, text: "Mine now.\n", base_rev: null }],
+    ["DELETE", "/v1/docs/file", { path: named }],
+  ] as const) {
+    const r = await asClaude(method, url, body);
+    expect(r.status, `${method} ${url}`).toBeGreaterThanOrEqual(400);
+    expect(r.status, `${method} ${url}`).toBeLessThan(500);
+    hides(r.text, "salary", "Pay");
+  }
+  expect(await (await repo()).read(path)).toBe(before);
+});

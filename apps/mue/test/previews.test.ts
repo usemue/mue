@@ -348,6 +348,20 @@ describe("the record closes when nothing can run it", () => {
     expect([(await row(idle)).ended_reason, (await row(hard)).ended_reason]).toEqual(["idle", "expired"]);
   });
 
+  test("its thread's next claim on another wrapper ends it, one on its own does not", async () => {
+    const c = await claimed();
+    const id = await live(c);
+    const again = async (host: string) => {
+      await w.release(env.ctx, ada, c.thread);
+      const { json } = await post(host, "/v1/host/offer", { wait_ms: 0, thread: c.thread });
+      expect((await post(host, `/v1/claims/${json.claim_id}/activate`)).status).toBe(200);
+    };
+    await again("bot:host");
+    expect((await row(id)).state).toBe("live");
+    await again("bot2:host");
+    expect(await row(id)).toMatchObject({ state: "stopping", ended_reason: "claimed_elsewhere" });
+  });
+
   test("a pruned wrapper's previews are over at once, and it starts no more", async () => {
     const c = await claimed();
     const id = await live(c);

@@ -5,7 +5,7 @@ import { adminActor, can, visible, type Actor } from "../domain/access.ts";
 import { resolveChannelRef, type Channel, type Snapshot } from "../domain/config.ts";
 import { newId } from "../domain/ids.ts";
 import { forbidden, invalid, notFound, Problem } from "../domain/problem.ts";
-import { fenceUntrusted } from "../domain/prompt.ts";
+import { fenceUntrusted } from "../domain/fence.ts";
 import type { TelemetryEvent } from "../telemetry/event.ts";
 import type { FramesSym } from "../telemetry/sourcemap.ts";
 import { COMMIT_SHA } from "../telemetry/protocol.ts";

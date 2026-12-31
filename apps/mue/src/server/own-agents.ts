@@ -4,21 +4,19 @@
 // `own_agents`, by agent, so it outlives any one conversation.
 import { stringify as toYaml } from "yaml";
 import { can, ownAgentOf, ownSession, type Actor } from "../domain/access.ts";
-import { ownAgentIds, type Channel, type Member, type Snapshot } from "../domain/config.ts";
+import type { Channel, Member, Snapshot } from "../domain/config.ts";
 import { newId } from "../domain/ids.ts";
 import { conflict, forbidden, invalid, Problem } from "../domain/problem.ts";
-import { droppedOwnAgents, droppedOwnAgentSetup } from "../domain/run-adapters.ts";
 import { parseRunKey, runKey, runKeysFor } from "../domain/run-key.ts";
 import { readLeadRun, serverRun, type LeadRun } from "../domain/runs.ts";
 import { issueTicket } from "./auth.ts";
-import { active, applyRule, rewriteRevisions } from "./config.ts";
+import { active, applyRule, stillEnabled } from "./config.ts";
 import type { Ctx } from "./context.ts";
 import { tx, type Sql, type Tx } from "./db.ts";
 import { emit } from "./events.ts";
-import { closeHostingAsk, cloudRun, forgetHosting, hostedNow, hostingView } from "./hosting.ts";
+import { closeHostingAsk, cloudRun, hostedNow, hostingView } from "./hosting.ts";
 import { hostOnboarding, setupPrompt } from "./install.ts";
 import { leadRunState, leadWrapper, LEAD_DONE, ownRun, type LeadRunRow, type LeadWrapper } from "./leadlane.ts";
-import { suspendIn } from "./people.ts";
 import { systemNotice, type Advert } from "./work.ts";
 import { wrapperOffline } from "./wrapper-online.ts";
 
@@ -66,8 +64,7 @@ export async function ensureOwnAgent(ctx: Ctx, actor: Actor, lane?: Channel): Pr
     const { handle: _, ...file } = newOwnAgent(newId("mb"), person, handle);
     try {
       await applyRule(ctx, { rule: "people.own_agent", requestedBy: person.id }, { [`people/members/${handle}.yaml`]: toYaml(file) }, async (t) => {
-        const [live] = await t`select 1 from members where id = ${person.id} and disabled_at is null for share`;
-        if (!live) throw forbidden("a suspended person gets no agent");
+        await stillEnabled(t, person.id);
       });
       return { id: file.id, handle };
     } catch (e) {
@@ -142,7 +139,10 @@ const ownOnly = (actor: Actor, what: string) => {
 export async function setUpMyAgent(ctx: Ctx, actor: Actor) {
   ownOnly(actor, "you set up your own agent");
   const agent = await ensureOwnAgent(ctx, actor);
-  const ticket = await issueTicket(ctx, "host", agent.id, actor.memberId);
+  const ticket = await tx(ctx.sql, async (t) => {
+    await stillEnabled(t, actor.memberId);
+    return issueTicket(ctx, "host", agent.id, actor.memberId, undefined, t);
+  });
   return { handle: agent.handle, install_url: `${ctx.publicUrl}/install`, expires_in: "24 hours", ...hostOnboarding(ctx.publicUrl, agent.handle, ticket) };
 }
 
@@ -244,29 +244,3 @@ export async function noticeOfflineOwnAgents(ctx: Ctx): Promise<number> {
   if (told) ctx.wake("message");
   return told;
 }
-
-/**
- * `mue-server admin drop-own-agents`: before a server from before own agents (ADR 0027) is put back. It refuses
- * `own_agents:` and `own_agent_of:`, also in a revision a thread is pinned to, so both keys come out of every stored
- * revision, in place. To it an own agent is any agent: whoever posts in its lead channel would direct it, on the
- * channel's run, on a person's machine, and `kind:agent` grants would reach it. So each one is suspended first.
- */
-export async function dropOwnAgents(ctx: Ctx): Promise<{ revisions: number; agents: number }> {
-  return tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    const snap = await active(ctx, t);
-    const own = ownAgentIds(snap).sort();
-    for (const id of own) await suspendIn(ctx, t, snap, null, id);
-    await forgetHosting(t);
-    await t`delete from own_agents`;
-    return { agents: own.length, revisions: await rewriteRevisions(t, "own_agent", droppedOwnAgents) };
-  });
-}
-
-/** `mue-server admin drop-own-agent-setup`: before a server that has own agents but not `policy:` and `setup_guidance:` is put back. */
-export const dropOwnAgentSetup = (ctx: Ctx): Promise<{ revisions: number }> =>
-  tx(ctx.sql, async (t) => {
-    await t`select revision_id from config_active for update`;
-    await forgetHosting(t);
-    return { revisions: await rewriteRevisions(t, "own_agent", droppedOwnAgentSetup) };
-  });

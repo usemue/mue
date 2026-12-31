@@ -11,7 +11,7 @@ import { protectStore } from "./unsaved.ts";
 import type { LeaveEntry } from "./edit-drafts.ts";
 
 export const REQUEST_TIMEOUT_MS = 30_000;
-export const AUTOSAVE_MS = 1_500;
+export const AUTOSAVE = { ms: 1_500 }; // an object, so a test can shorten it
 
 const [version, setVersion] = createSignal(0);
 let scheduled = false;
@@ -97,7 +97,7 @@ function autosave(): void {
     if (t?.version === d.version) continue;
     if (t) clearTimeout(t.timer);
     const key = d.key, v = d.version;
-    timers.set(key, { version: v, timer: setTimeout(() => { timers.delete(key); const now = session.draft(key); if (now && now.version === v) session.requestSave(key); }, AUTOSAVE_MS) });
+    timers.set(key, { version: v, timer: setTimeout(() => { timers.delete(key); const now = session.draft(key); if (now && now.version === v) session.requestSave(key); }, AUTOSAVE.ms) });
   }
 }
 

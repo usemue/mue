@@ -1,11 +1,11 @@
-// The telemetry mocks (plan "Mocks", Step 9), shared by test/telemetry-e2e.test.ts and scripts/telemetry-bench.ts:
+// The telemetry mocks (plan "Mocks", Step 9), shared by the telemetry tests and scripts/telemetry-bench.ts:
 // - SDK drivers: in-process for JS (@mue/telemetry), Chromium through playwright-core for the browser,
 //   subprocesses for @sentry/bun, sentry-python, sentry-java, sentry-go and the Rust `sentry` crate
 //   (test/fixtures/telemetry/drivers/). Every version is pinned (PINS); toolchain caches and downloads go under the
 //   caller's temp folder; a missing toolchain or a failed download is a skip with its reason, never a pass.
-// - A fake wrapper: an agent's wrapper taking offers on the issues channel and counting them (in-process or over HTTP).
+// - A fake wrapper: an agent's wrapper taking offers on the issues channel and counting them, over HTTP.
 // - The clock: the gate's is injectable (`gateClock`). Mue's minute and hour buckets are Postgres `now()` inside the
-//   ingest transaction and cannot be faked; `rowClock` ages the rows instead (an issue's store minute, an ignore period).
+//   ingest transaction and cannot be faked; `hourDayClock` ages the rows instead.
 //
 // Driver contract (environment variables; the in-process and browser drivers take the same fields):
 //   DSN, RELEASE, ENVIRONMENT; TRACE_ID + PARENT_SPAN_ID: the incoming trace the driver continues before it reports,
@@ -16,9 +16,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Ctx } from "../src/server/context.ts";
 import type { Sql } from "../src/server/db.ts";
-import * as w from "../src/server/work.ts";
 import { init as initMue, type Client, type Options } from "../src/sdk/telemetry.ts";
 import type { TelemetryEvent } from "../src/telemetry/event.ts";
 
@@ -299,25 +297,6 @@ export interface FakeWrapper {
   offers: string[];
 }
 
-/** In-process: the agent's wrapper row and its offers through `work.offer`, as `host.offer` serves them. */
-export async function fakeWrapper(ctx: Ctx, agentId: string): Promise<FakeWrapper> {
-  await ctx.sql`insert into hosts (id, member_id, adverts, last_seen_at) values (${agentId}, ${agentId}, ${ctx.sql.json(WRAPPER_ADVERT as never)}, now())
-                on conflict (id) do update set adverts = excluded.adverts, last_seen_at = now()`;
-  const offers: string[] = [];
-  return {
-    offers,
-    async poll() {
-      let n = 0;
-      for (;;) {
-        const o = await w.offer(ctx, agentId);
-        if (!o) return n;
-        offers.push(o.thread.id);
-        n++;
-      }
-    },
-  };
-}
-
 /** Over HTTP: a host session (from a host ticket, `host.enrol`), `host.hello` with the advert, `host.offer` without waiting. */
 export async function httpWrapper(base: string, hostTicket: string): Promise<FakeWrapper> {
   const post = async (path: string, body: unknown, token?: string) => {
@@ -349,17 +328,6 @@ export async function httpWrapper(base: string, hostTicket: string): Promise<Fak
 export function gateClock(start = Date.now()): { t: number; now: () => number; advance(ms: number): void } {
   const c = { t: start, now: () => c.t, advance: (ms: number) => void (c.t += ms) };
   return c;
-}
-
-/**
- * Mue's buckets run on Postgres `now()` in the ingest transaction, which a test cannot move; this ages rows instead.
- * `endMinute`: the issue's store-cap minute is over (the next event starts a new one). `endIgnore`: an ignore period ended.
- */
-export function rowClock(tsql: Sql) {
-  return {
-    endMinute: (issueId: string) => tsql`update telemetry.error_issues set minute_at = minute_at - interval '1 minute' where id = ${issueId}`,
-    endIgnore: (issueId: string) => tsql`update telemetry.error_issues set ignored_until = now() - interval '1 second' where id = ${issueId} and ignored_until is not null`,
-  };
 }
 
 // ---- P2: PostHog drivers and browser checks (B13, B15, B17) ----------------------------------------------------------

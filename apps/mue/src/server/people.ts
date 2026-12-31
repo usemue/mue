@@ -1,18 +1,20 @@
 // People: members are configuration (drafts on people/), credentials and
 // suspension are live DB state. Invites, suspension, sessions and a member's audit history.
-import { isMap, isScalar, isSeq, parse as parseYaml, parseDocument, stringify as toYaml, visit } from "yaml";
+import { isMap, isScalar, isSeq, stringify as toYaml, visit } from "yaml";
 import { adminActor, admissionOf, can, ownAgentOf, ownerActor, ownSession, refuse, type Actor } from "../domain/access.ts";
 import { newId } from "../domain/ids.ts";
 import { conflict, forbidden, invalid, notFound } from "../domain/problem.ts";
-import { endMemberWork } from "./work.ts";
+import { cutOff } from "./work.ts";
 import { issueTicketAs } from "./auth.ts";
 import { cliOnboarding, hostOnboarding } from "./install.ts";
 import { GRANT_KEYS } from "../schema/config.ts";
 import { active, activeFor, applyChanges, stillActs, createDraft, mayApply, mergeDraft, snapshotFor, validateBundle, type Changes } from "./config.ts";
 import type { Snapshot } from "../domain/config.ts";
+import { parse as parseYaml, parseDocument } from "../domain/config-yaml.ts";
 import type { Ctx } from "./context.ts";
 import { tx, type Tx } from "./db.ts";
 import { emit } from "./events.ts";
+import { linkForms } from "./sso.ts";
 import { cappedLeads } from "./leadlane.ts";
 
 /**
@@ -44,13 +46,13 @@ export async function invite(ctx: Ctx, actor: Actor, input: { handle: string; na
     return { member_id: id, handle: input.handle, kind, url: cli.install_url, cli, host };
   }
   const t = await issueTicketAs(ctx, actor, "login", input.handle, "7 days");
-  return { member_id: id, handle: input.handle, kind, url: `${ctx.publicUrl}/login?t=${t.ticket}`, cli: null, host: null };
+  return { member_id: id, handle: input.handle, kind, url: `${ctx.publicUrl}/login?t=${t.ticket}`, sign_in: await linkForms(ctx, t.ticket), cli: null, host: null };
 }
 
 /**
- * Suspension acts at once (live DB state): sessions revoked, live claims ended by the sweeper's fence. Its authority
- * and the last-owner check are decided in its transaction against the configuration read under the shared guard, so a
- * role change merged meanwhile (exclusive guard) is either seen here or sees this suspension.
+ * Suspension acts at once (`deprovision`). Its authority and the last-owner check are decided in its transaction against
+ * the configuration read under the shared guard, so a role change merged meanwhile (exclusive guard) is either seen here or
+ * sees this suspension.
  */
 export async function suspend(ctx: Ctx, actor: Actor, handle: string, on: boolean) {
   const snap = await activeFor(ctx, actor);
@@ -62,13 +64,9 @@ export async function suspend(ctx: Ctx, actor: Actor, handle: string, on: boolea
     const cur = await active(ctx, t, true, admissionOf(actor));
     if (!cur.members.has(id)) throw notFound("member");
     maySuspend(cur, actor, id);
-    // A person's own agent (ADR 0027) holds its login on their machine, so it goes with them.
-    const own = ownAgentOf(cur, id)?.id ?? null;
-    if (on) {
-      await keepAnOwner(t, cur, id, "the last enabled owner cannot be suspended");
-      await suspendIn(ctx, t, cur, actor.memberId, id);
-      if (own) await suspendIn(ctx, t, cur, actor.memberId, own);
-    } else {
+    if (on) await deprovision(ctx, t, cur, actor.memberId, id);
+    else {
+      const own = ownAgentOf(cur, id)?.id ?? null;
       // Their own agent comes back with them only if it went with them (the same instant), not one suspended by itself.
       const back = await t<{ id: string }[]>`
         update members m set disabled_at = null from members p where p.id = ${id} and (m.id = p.id or (m.id = ${own} and m.disabled_at = p.disabled_at)) returning m.id`;
@@ -84,37 +82,37 @@ function maySuspend(snap: Snapshot, actor: Actor, id: string): void {
 }
 
 /**
- * In `t`: lock the enabled owner rows (by id, so owner-affecting changes take them in one order) and refuse if `id` is
- * an owner of `snap` and no other enabled owner remains. Suspension, removal and demotion all keep one. `snap` must be
- * read in `t` under the configuration guard (shared for a suspension, exclusive for a merge): the rows hold who is
- * enabled, the configuration holds who is an owner, and the guard keeps roles from moving until `t` commits.
+ * In `t`: lock the enabled owner rows and those of `ids`, who are about to go or change role, and refuse if the first of
+ * `ids` is an owner of `snap` and no other enabled owner remains. One statement, in ID order, so two of these never wait
+ * on each other; `for no key update`, as `cutOff` locks them and for its reason. Suspension, removal and demotion all
+ * keep an owner. `snap` must be read in `t` under the configuration guard (shared for a suspension, exclusive for a
+ * merge): the rows hold who is enabled, the configuration holds who is an owner, and the guard keeps roles from moving
+ * until `t` commits.
  */
-async function keepAnOwner(t: Tx, snap: Snapshot, id: string, why: string): Promise<void> {
+async function keepAnOwner(t: Tx, snap: Snapshot, ids: [string, ...string[]], why: string): Promise<void> {
   const owners = [...snap.members.values()].filter((m) => m.role === "owner").map((m) => m.id);
-  const live = await t<{ id: string }[]>`select id from members where id = any(${owners}) and disabled_at is null order by id for update`;
-  if (owners.includes(id) && !live.some((m) => m.id !== id)) throw conflict("last_owner", why);
+  const rows = await t<{ id: string; disabled_at: Date | null }[]>`
+    select id, disabled_at from members where (id = any(${owners}) and disabled_at is null) or id = any(${ids}) order by id for no key update`;
+  if (owners.includes(ids[0]) && !rows.some((m) => m.id !== ids[0] && !m.disabled_at && owners.includes(m.id))) throw conflict("last_owner", why);
 }
 
 /**
- * Suspend `id` in `t`: disabled, sessions and passkeys revoked (a passkey planted on a compromised account must not
- * sign in again once the member is restored: a restored person signs in with a new login link), and its work ended (`endMemberWork`): live claims end now (their
- * threads go back to the queue) and its ephemeral wrappers are pruned (ADR 0014): they never come back, while its
- * permanent wrapper serves it again once restored.
+ * Suspend `id` in `t`: the one way to, whoever decided it. The last enabled owner is refused, and a person's own agent (ADR
+ * 0027) goes with them, since it holds its login on their machine. What it ends is `cutOff`'s. `snap` is read in `t` under
+ * the configuration guard (`keepAnOwner`).
  */
-export async function suspendIn(ctx: Ctx, t: Tx, snap: Snapshot, actorId: string | null, id: string): Promise<void> {
-  await t`update members set disabled_at = now() where id = ${id} and disabled_at is null`;
-  await t`update sessions set revoked_at = now() where member_id = ${id} and revoked_at is null`;
-  await t`update passkeys set revoked_at = now() where member_id = ${id} and revoked_at is null`;
-  await endMemberWork(ctx, t, snap, actorId, id, "suspended");
-  await emit(t, { kind: "member.suspended", actor_id: actorId, payload: { member_id: id } });
+export async function deprovision(ctx: Ctx, t: Tx, snap: Snapshot, actorId: string | null, id: string): Promise<void> {
+  const own = ownAgentOf(snap, id);
+  const ids: [string, ...string[]] = own ? [id, own.id] : [id];
+  await keepAnOwner(t, snap, ids, "the last enabled owner cannot be suspended");
+  await cutOff(ctx, t, snap, actorId, ids, "suspended");
 }
 
 /**
  * Remove a member for good: one applied draft deletes their people files, drops `member:<handle>`
  * from every grant and hands stewardship of their agents to the remover; their own agent (ADR 0027) is removed with them. In the merge's transaction, before
  * activation: the enabled owner rows are locked (as suspend does) and the last enabled owner is refused. Activation
- * then does what any draft removing a member does: disables them, revokes their sessions, ends their live claims and
- * prunes their ephemeral wrappers (`endMemberWork`); re-adding never revives them.
+ * then does what any draft removing a member does: cuts them off (`cutOff`); re-adding never revives them.
  * Nothing happens unless the merge applies: a refused remove (a lead's admission ended, ADR 0009; the last enabled
  * owner) changes nothing.
  */
@@ -197,7 +195,7 @@ export async function remove(ctx: Ctx, actor: Actor, handle: string) {
   }
   const d = await createDraft(ctx, actor, changes, `Remove ${gone.map((h) => `@${h}`).join(" and ")}`);
   // Activation also takes off runs staged for them (ADR 0004). A suspension keeps them.
-  const { rev } = await mergeDraft(ctx, actor, d.id, d.version, d.diff_hash, async (t, cur) => keepAnOwner(t, cur, id, LAST));
+  const { rev } = await mergeDraft(ctx, actor, d.id, d.version, d.diff_hash, async (t, cur) => keepAnOwner(t, cur, own ? [id, own.id] : [id], LAST));
   return { member_id: id, handle, rev };
 }
 
@@ -273,7 +271,7 @@ export async function setRole(ctx: Ctx, actor: Actor, handle: string, role: "mem
   doc.set("role", role);
   const d = await createDraft(ctx, actor, { [path]: doc.toString({ flowCollectionPadding: false }) }, `@${handle} is now ${role === "admin" ? "an admin" : `a ${role}`}`);
   const merged = await mergeDraft(ctx, actor, d.id, d.version, d.diff_hash,
-    before === "owner" ? (t, cur) => keepAnOwner(t, cur, id, LAST_ROLE) : undefined);
+    before === "owner" ? (t, cur) => keepAnOwner(t, cur, [id], LAST_ROLE) : undefined);
   const rev = merged.rev;
   // The leads where this agent now acts as a member, said while it is true, and
   // the merge's own warnings. Against the revision this change made, not whatever is active by now, and only where the
@@ -440,9 +438,11 @@ export function withoutGrant(text: string, principal: string): string {
 }
 
 export async function sessions(ctx: Ctx, actor: Actor) {
-  return ctx.sql`select id, kind, device, created_at, last_seen_at, expires_at from sessions
-                 where member_id = ${actor.memberId} and revoked_at is null and expires_at > now() and kind <> 'claim'
-                 order by coalesce(last_seen_at, created_at) desc limit 50`;
+  // `provider`: the one its sign-in began at (ADR 0030), and `reauth_at` when it ends for that, however much it is used.
+  return ctx.sql`select s.id, s.kind, s.device, s.created_at, s.last_seen_at, s.expires_at, s.reauth_at, i.provider_id provider
+                 from sessions s left join member_identities i on i.id = s.identity_id
+                 where s.member_id = ${actor.memberId} and s.revoked_at is null and s.expires_at > now() and (s.reauth_at is null or s.reauth_at > now()) and s.kind <> 'claim'
+                 order by coalesce(s.last_seen_at, s.created_at) desc limit 50`;
 }
 
 export async function revokeSession(ctx: Ctx, actor: Actor, id: string) {

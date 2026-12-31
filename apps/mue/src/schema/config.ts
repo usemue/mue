@@ -23,7 +23,11 @@ export const RunSpec = S.Struct({
   runtime_mode: opt(Str),
   /** The adapter's own settings, decoded by its schema (src/domain/runs.ts). */
   options: opt(S.Record(Str, S.Unknown)),
-  /** On a cloud runner (ADR 0028): what the computer is made from, by the name `ops/runners.yaml` gives it; the runner's own `environment` when absent. */
+  /**
+   * What is installed on the machine. For a wrapper's adapter, an environment under `environments/` (ADR 0029): only a
+   * wrapper that advertises it is offered the step. On a cloud runner (ADR 0028), what the computer is made from, by the
+   * name `ops/runners.yaml` gives it; the runner's own `environment` when absent.
+   */
   environment: opt(Str),
   /**
    * In what its runner's vendor counts (ADR 0028), what each lead of this channel may spend in a calendar month (UTC), and
@@ -252,6 +256,11 @@ export const MemberFile = S.Struct({
    */
   own_agent_of: opt(Str),
   /**
+   * The addresses a person may link a sign-in account by (ADR 0030): in lower case, each on one member's file. Whoever
+   * signs in with one gets in as this person, so no claim or lead session changes them (`mayApply`).
+   */
+  emails: opt(StrList),
+  /**
    * An agent's work filter (ADR 0009): the threads its `work` grants offer it, narrowed to those a rule matches. A rule is
    * a channel glob (`mue/**`), or a glob with `led_by: <handle>` that matches only threads whose every tagged project
    * that agent leads, by a vouched tag. Absent: every thread of its work channels.
@@ -276,6 +285,7 @@ export const AttentionFile = S.Struct({
 export const SecretDef = S.Struct({
   description: opt(Str),
   kind: opt(S.Literals(["api_key", "basic", "oauth_client", "ssh_key", "signing_key", "dynamic"])),
+  /** `env` (the default): a run's environment. `server`: Mue's own use alone (`serverSecret`), never a run's and nobody's to reveal. The others are not built. */
   delivery: opt(S.Literals(["env", "egress", "broker", "server"])),
   var: opt(Str),
   script_env: opt(S.Boolean),
@@ -411,6 +421,27 @@ export const ReposFile = S.Struct({
 /** A number, or the word that says there is no limit. */
 const Amount = S.Union([S.Number, S.Literal("unlimited")]);
 
+/** Who gets in through a sign-in provider: people whose file names them or who hold an invite; anyone of a tenant at once; or anyone of a tenant once an administrator approves. */
+export const Admission = S.Literals(["invite_only", "domain_auto", "domain_approve"]);
+export type Admission = typeof Admission.Type;
+
+/** One sign-in provider (`auth: providers:` in ops/installation.yaml, ADR 0030). Every member can read that file: it names the client secret, never holds it. */
+export const SsoProviderDef = S.Struct({
+  /** Text, so a new type is code alone: `google` is the only one so far (`compileSso`). */
+  type: Str,
+  client_id: Str,
+  /** A secrets.yaml entry with `delivery: server`. */
+  client_secret: Str,
+  /** For anyone of no listed tenant, so `invite_only` (the default) alone. */
+  admission: opt(Admission),
+  /** How often a signed-in person's account is checked with the provider. Default 15m. */
+  refresh_check_interval: opt(Str),
+  /** The longest a session lasts before its person signs in there again, however much it is used. */
+  reauth_after: opt(Str),
+  /** By the provider's own name for a customer (Google: the Workspace domain, verified as `hd`). `teams`: what one who joins without an invite is in. */
+  tenants: opt(S.Record(Str, S.Struct({ admission: Admission, teams: opt(StrList) }))),
+});
+
 export const InstallationFile = S.Struct({
   name: opt(Str),
   default_owner: opt(Str),
@@ -427,6 +458,8 @@ export const InstallationFile = S.Struct({
     /** Added to the public setup guide (`/install/agent.md`), which anyone can read without signing in. */
     setup_guidance: opt(Str),
   })),
+  /** Signing in with a company account (ADR 0030). A provider's name is permanent: the accounts people link are kept under it. */
+  auth: opt(S.Struct({ providers: S.Record(Str, SsoProviderDef) })),
 });
 
 /**
@@ -536,6 +569,13 @@ export const LeadTemplateMeta = S.Struct({
   effort: opt(Str),
   /** A whole run in their place; a project's `lead_run` overrides it. */
   run: opt(LeadRunSpec),
+});
+
+/** `environments/<name>/environment.yaml` (ADR 0029), beside the scripts that set the machine up. Installation admins only. */
+export const EnvironmentFile = S.Struct({
+  description: Str,
+  /** Advisory labels, for people and agents to read: nothing is matched on them. */
+  provides: opt(StrList),
 });
 
 export type ChannelFile = typeof ChannelFile.Type;

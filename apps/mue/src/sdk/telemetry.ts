@@ -11,7 +11,7 @@ import type { TelemetryEvent } from "../telemetry/event.ts";
 import { clientReport, createClient, envelopeUrl, parseRateLimits, retryAfter, type Client, type Drop, type Options, type Wire } from "./core.ts";
 import { pageUrl } from "./url.ts";
 
-export type { Client, Hint, Options, Trace, Transport } from "./core.ts";
+export type { Client, Hint, Options, Timeouts, Trace, Transport } from "./core.ts";
 export { parseRateLimits } from "./core.ts";
 export { analytics, type Analytics, type AnalyticsOptions, type FlagValue, type KeyValueStorage } from "./analytics.ts";
 export { metrics, routeTemplate, type Metrics, type MetricsOptions, type MetricsTimers } from "./metrics.ts";

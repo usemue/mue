@@ -8,3 +8,11 @@ export function cpuMs(f: () => unknown): number {
   const { user, system } = process.cpuUsage(t);
   return (user + system) / 1000;
 }
+
+/** `cpuMs` of an asynchronous `f`, with its answer: its waits (the database, a timer) cost nothing. */
+export async function cpuMsOf<T>(f: () => Promise<T>): Promise<{ out: T; ms: number }> {
+  const t = process.cpuUsage();
+  const out = await f();
+  const { user, system } = process.cpuUsage(t);
+  return { out, ms: (user + system) / 1000 };
+}

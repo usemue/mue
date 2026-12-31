@@ -5,7 +5,7 @@
 import { adminInOwnSession, ownSession, refuse, type Actor } from "../domain/access.ts";
 import { randomToken, sha256 } from "../domain/ids.ts";
 import { conflict, notFound, Problem } from "../domain/problem.ts";
-import { active, stillActs } from "./config.ts";
+import { active, stillActs, stillEnabled } from "./config.ts";
 import type { Ctx } from "./context.ts";
 import { tx } from "./db.ts";
 import { emit } from "./events.ts";
@@ -59,6 +59,7 @@ export async function confirmLink(ctx: Ctx, actor: Actor, code: string) {
   const verify = randomToken(24);
   return tx(ctx.sql, async (t) => {
     await stillActs(ctx, t, actor);
+    await stillEnabled(t, actor.memberId);
     const [r] = await t<{ connector: string; workspace: string; external_user: string }[]>`
       update connector_link_codes set claimed_by = ${actor.memberId}, claimed_at = now(), verify_hash = ${sha256(verify)}
       where code_hash = ${sha256(code)} and used_at is null and claimed_by is null and expires_at > now()
@@ -86,6 +87,8 @@ export type LinkResult = "linked" | "mismatch" | "taken" | "expired";
  */
 export async function linkVerified(ctx: Ctx, connector: string, verify: string, account: { workspace: string; user: string }): Promise<LinkResult> {
   return tx(ctx.sql, async (t) => {
+    // Their member row before the code, the order `cutOff` takes: it voids the code, or waits and unlinks what this links.
+    await t`select 1 from members where id = (select claimed_by from connector_link_codes where verify_hash = ${sha256(verify)}) for share`;
     const [r] = await t<{ workspace: string; external_user: string; name: string | null; claimed_by: string }[]>`
       update connector_link_codes set used_at = now()
       where verify_hash = ${sha256(verify)} and connector = ${connector} and used_at is null and claimed_at > now() - interval '10 minutes'

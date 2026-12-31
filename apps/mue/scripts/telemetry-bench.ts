@@ -955,13 +955,13 @@ async function b9(): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
   if (scale.fullCheck) {
     const r = await runProcess(["bun", "run", "check"], { cwd: APP, env, timeoutMs: 60 * 60_000 });
-    out["check"] = { code: r.code, seconds: round(r.ms / 1000, 1), tail: r.stderr.split("\n").filter((l) => /\bpass\b|\bfail\b|Ran /.test(l)).slice(-4) };
+    out["check"] = { code: r.code, seconds: round(r.ms / 1000, 1), tail: r.stdout.split("\n").filter((l) => /\bpass\b|\bfail\b/.test(l)).slice(-4) };
   } else {
     // Smoke: the typecheck only (the full suite is the `mock` step's, at full scale).
     const r = await runProcess([process.execPath, join(APP, "node_modules/typescript/bin/tsc"), "--noEmit", "-p", "."], { cwd: APP, env, timeoutMs: 600_000 });
     out["typecheck"] = { code: r.code, seconds: round(r.ms / 1000, 1), errors: (r.stdout.match(/error TS\d+/g) ?? []).length, files_with_errors: [...new Set(r.stdout.split("\n").map((l) => /^([^(]+)\(\d+,\d+\): error/.exec(l)?.[1]).filter(Boolean))] };
   }
-  const e2e = await runProcess(["bun", "test", "test/telemetry-e2e.test.ts", "--rerun-each", String(scale.e2eRuns)], { cwd: APP, env, timeoutMs: 30 * 60_000 });
+  const e2e = await runProcess(["bun", "test", "test/telemetry-e2e-p2.test.ts", "--rerun-each", String(scale.e2eRuns)], { cwd: APP, env, timeoutMs: 30 * 60_000 });
   const m = /(\d+) pass[\s\S]*?(\d+) fail/.exec(e2e.stderr);
   out["e2e"] = { runs: scale.e2eRuns, code: e2e.code, pass: m ? Number(m[1]) : null, fail: m ? Number(m[2]) : null, seconds: round(e2e.ms / 1000, 1) };
   const check = (out["check"] ?? out["typecheck"]) as { code: number };

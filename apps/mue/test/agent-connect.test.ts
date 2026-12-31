@@ -15,13 +15,13 @@ import { T3 } from "../src/host/t3.ts";
 import { installService, removeService, serviceFile, serviceStatus, type Exec, type ServiceSpec } from "../src/host/service.ts";
 import { answerConnect, askToConnect, collectConnect, MAX_ASK_BYTES, viewConnect } from "../src/server/agent-connect.ts";
 import { authenticate, createSession } from "../src/server/auth.ts";
-import { active, createDraft, mergeDraft, snapshotFor } from "../src/server/config.ts";
+import { active, createDraft, mergeDraft } from "../src/server/config.ts";
 import { buildApp } from "../src/server/http.ts";
 import { agentGuide, setupPrompt } from "../src/server/install.ts";
-import { dropOwnAgentSetup, myAgent } from "../src/server/own-agents.ts";
+import { myAgent } from "../src/server/own-agents.ts";
 import * as people from "../src/server/people.ts";
 import { testEnv, type TestEnv } from "../src/testkit.ts";
-import { afterSignIn } from "../src/web/after-sign-in.ts";
+import { afterSignIn } from "../src/domain/after-sign-in.ts";
 
 let env: TestEnv;
 let ada: Actor, bea: Actor, cal: Actor;
@@ -290,7 +290,7 @@ describe("the person approves", () => {
     const mine = await ask();
     await answerConnect(env.ctx, bea, { code: mine.code, ...YES });
     await people.suspend(env.ctx, ada, "bea", true);
-    expect(await code(collectConnect(env.ctx, mine.secret, null))).toBe("own_agent_suspended");
+    expect(await code(collectConnect(env.ctx, mine.secret, null))).toBe("connect_gone");
     expect(await env.sql`select 1 from sessions where member_id = ${id("bea-agent")} and revoked_at is null`).toHaveLength(0);
     await people.suspend(env.ctx, ada, "bea", false);
   });
@@ -585,18 +585,7 @@ describe("mue host service, for one home only", () => {
 test("signing in goes on to the approval link, its code included, and never to another site", () => {
   const at = (url: string) => afterSignIn(new URL(url));
   expect(at("https://mue.test/agent/connect?code=abc_-1")).toBe("/agent/connect?code=abc_-1");
+  expect(at("https://mue.test/login/terminal?challenge=ab&port=1")).toBe("/login/terminal?challenge=ab&port=1");
   expect(at("https://mue.test/previews/pv_1?x=1")).toBe("/previews/pv_1");
   for (const path of ["/", "/agent", "//evil.test/agent/connect?code=x", "/agent/connect/../..//evil.test", "/login?next=https://evil.test"]) expect(at(`https://mue.test${path}`)).toBe("/");
-});
-
-describe("going back to a server from before", () => {
-  test("drop-own-agent-setup takes the two new keys out of every stored revision, and leaves own agents on", async () => {
-    await merge({ "ops/installation.yaml": INSTALL(`${ON}  policy: local_first # for now\n  setup_guidance: Ask Ada.\n`) });
-    expect((await dropOwnAgentSetup(env.ctx)).revisions).toBeGreaterThan(0);
-    expect(await env.sql`select 1 from config_revisions where files::text ~ 'setup_guidance|local_first'`).toHaveLength(0);
-    env.ctx.snapshots.clear();
-    const snap = await snapshotFor(env.ctx, (await active(env.ctx)).rev);
-    expect(snap.installation.own_agents).toEqual({ kinds: ["assistant"] });
-    expect(snap.members.get(id("bea-agent"))?.own_agent_of).toBe("bea");
-  });
 });

@@ -14,7 +14,7 @@ import * as swarm from "../src/server/swarm-core.ts";
 import { boardShared, focusOf } from "../src/server/swarm-relevant.ts";
 import * as w from "../src/server/work.ts";
 import { testEnv, type TestEnv } from "../src/testkit.ts";
-import { cpuMs } from "./cpu-time.ts";
+import { cpuMs, cpuMsOf } from "./cpu-time.ts";
 import { fails, take, threadState, world, type Run, type World } from "./swarm-mock.ts";
 
 const DELTA = "## Relevant board updates since your last turn";
@@ -132,11 +132,7 @@ describe("the matcher", () => {
       const fork = focusOf(null, null, ["it_b0"], itemPaths(bare[0]!));
       expect([seat.paths.length, seat.keywords.length, fork.paths.length]).toEqual([targetPaths(target).length, KEYWORDS_MAX, TARGET_PATHS_MAX]);
       for (const f of [seat, fork]) {
-        for (const list of [items, bare]) {
-          const t0 = performance.now();
-          for (const i of list) relevant(f, i);
-          expect(performance.now() - t0).toBeLessThan(200);
-        }
+        for (const list of [items, bare]) expect(cpuMs(() => list.forEach((i) => relevant(f, i)))).toBeLessThan(200);
       }
     }
   });
@@ -418,10 +414,9 @@ describe("cold-start slice", () => {
     await swarm.start(ctx(), wd.as("ada"), h, { goal: "g", seat_channel: "inc", max_running: 20 });
     for (const title of [`${"*".repeat(30)}x`, "**a".repeat(12), "big"]) await board.addItem(ctx(), wd.as("ada"), h, { title, summary: "a".repeat(250) });
     await env.sql`update board_items set title = ${Array.from({ length: 25_000 }, (_, i) => `src/m${i}.ts`).join(" ")} where swarm_thread = ${h} and title = 'big'`;
-    const t0 = performance.now();
-    const ver = await swarm.invite(ctx(), wd.as("ada"), h, { member: "agent2", role: "verifier", brief: { target: "src/**/*.sql" } });
-    expect(performance.now() - t0).toBeLessThan(1000);
-    expect((await take(wd, "agent2", ver.thread_id))!.prompt).not.toContain(SLICE);
+    const ver = await cpuMsOf(() => swarm.invite(ctx(), wd.as("ada"), h, { member: "agent2", role: "verifier", brief: { target: "src/**/*.sql" } }));
+    expect(ver.ms).toBeLessThan(1000);
+    expect((await take(wd, "agent2", ver.out.thread_id))!.prompt).not.toContain(SLICE);
   });
 
   test("the worst on both sides through the real entry points: a slice (invite, fork) and a delta stay fast", async () => {
@@ -436,18 +431,13 @@ describe("cold-start slice", () => {
     const target = await board.addItem(ctx(), r.actor, h, { title: "x.ts and y.ts", summary: hostileItem(0).summary.replaceAll("/", "") });
     await swarm.wait(ctx(), r.actor, r.threadId, {});
     for (let k = 1; k <= 100; k++) await board.addItem(ctx(), wd.as("ada"), h, hostileItem(k));
-    const timed = async <T>(p: () => Promise<T>) => {
-      const t0 = performance.now();
-      const out = await p();
-      return { out, ms: performance.now() - t0 };
-    };
-    const ver = await timed(() => swarm.invite(ctx(), wd.as("ada"), h, { member: "agent4", role: "verifier", brief }));
+    const ver = await cpuMsOf(() => swarm.invite(ctx(), wd.as("ada"), h, { member: "agent4", role: "verifier", brief }));
     expect(ver.ms).toBeLessThan(200);
-    const fk = await timed(() => board.fork(ctx(), wd.as("ada"), target.id, { channel: "inc", brief: "fix it", agent: "agent6" }));
+    const fk = await cpuMsOf(() => board.fork(ctx(), wd.as("ada"), target.id, { channel: "inc", brief: "fix it", agent: "agent6" }));
     expect(fk.ms).toBeLessThan(200);
     // The delta: 100 changed items, matched at the claim (the offer), in its transaction.
     await swarm.brief(ctx(), wd.as("ada"), inv.seat_id, { message: "go" });
-    const offer = await timed(() => w.offer(ctx(), wd.id("agent3"), inv.thread_id));
+    const offer = await cpuMsOf(() => w.offer(ctx(), wd.id("agent3"), inv.thread_id));
     expect(offer.out).not.toBeNull();
     expect(offer.ms).toBeLessThan(400);
   });

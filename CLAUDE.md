@@ -57,7 +57,8 @@ Turn the task into something you can check, then loop until it holds.
 
 ```sh
 bun install --frozen-lockfile        # at the root: installs apps/mue and apps/mue-voice
-cd apps/mue && bun run check         # typecheck and tests, on a throwaway Postgres 18 cluster
+cd apps/mue && bun run check         # typecheck and tests, six files at a time on throwaway Postgres 18 clusters
+bun run check:slow                   # from the same folder: the slow lane (live previews, Postgres clusters)
 bun test test/experiments.test.ts    # one file, from the same folder
 bun run check                        # at the root: both apps, then every other test in the repository
 ```
@@ -65,7 +66,16 @@ bun run check                        # at the root: both apps, then every other 
 - Each app has its own `bun.lock`: change a dependency from inside that app.
 - Mue runs on Bun 1.3.3 and later. Behaviour that differs between versions (Unicode data, error text) must not decide
   whether a test passes.
-- Tests must not depend on chance or the clock: fix the inputs, and read the current minute once per test.
+- In `apps/mue`, run `bun run check:slow` too when you change previews, tunnels, `src/host/main.ts` or
+  `pgcluster.ts`. `bun run check` leaves it out.
+- In `apps/mue`, `bun run check` has a budget of 3 minutes. It prints the slowest files, and fails on a test over 2 s
+  that [slow-tests.txt](apps/mue/test/slow-tests.txt) does not list.
+- Test what must stay true, not how the code does it. Extend the file that covers the area; a new file needs a reason in
+  the pull request.
+- A bug fix adds one test that fails without it. Test the CLI once per verb, and the rules behind it in process.
+- Tests must not depend on chance or the clock: fix the inputs, and read the current minute once per test. Never assert
+  elapsed milliseconds or sleep for a real interval: pass the interval in.
+- A test of a migration or of going back (`admin drop-…`) goes, with its command, once the release after it is out.
 - `bun run dev` in `apps/mue` uses `~/.mue`. For a throwaway server, set your own `MUE_HOME`, `MUE_PORT` and
   `MUE_PG_PORT`.
 

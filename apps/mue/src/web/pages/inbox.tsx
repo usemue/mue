@@ -9,6 +9,7 @@ import { protectDraft } from "../unsaved.ts";
 import { refetchFailed } from "../store.ts";
 import { avatarStyle, Empty } from "./common.tsx";
 import { FollowUpDueCard, ReopenedCard, SendEmailCard, WaitingOnEmail, type FollowUpItem, type ReopenedItem, type SendItem } from "./email-inbox.tsx";
+import { SignupCard, type Signup } from "../signups.tsx";
 import { createProposals, RolodexSection } from "./rolodex-proposals.tsx";
 
 interface Item {
@@ -212,6 +213,7 @@ export function InboxPage() {
   const sections = [
     { id: "attention-decisions", title: "Decisions", count: () => data()?.decide.length ?? 0 },
     { id: "attention-reviews", title: "Reviews", count: () => data()?.review.length ?? 0 },
+    { id: "attention-signups", title: "Requests to join", count: () => data()?.signups?.length ?? 0 },
     { id: "attention-email", title: "Email", count: () => emailCount() },
     { id: "attention-rolodex", title: "Rolodex", count: () => proposals.live().length },
     { id: "attention-failed", title: "Failed", count: () => failed()?.total ?? 0 },
@@ -230,7 +232,7 @@ export function InboxPage() {
   }));
   createEffect(on(changes, (c) => {
     if (c.n && (c.all || c.threads.length)) void refetchFailedList();
-    if (!c.n || !(c.all || c.inbox || c.threads.length)) return;
+    if (!c.n || !(c.all || c.config || c.inbox || c.threads.length)) return;
     const focused = document.activeElement?.closest<HTMLAnchorElement>("a.activity");
     void Promise.resolve(refetch()).then(() => requestAnimationFrame(() => {
       if (focused && document.activeElement === document.body) {
@@ -255,9 +257,13 @@ export function InboxPage() {
             <Show when={sections.filter((s) => s.count()).length > 1}>
               <nav class="attention-sections" aria-label="Jump to section"><span class="eyebrow-text jump-label" aria-hidden="true">On this page</span><For each={sections}>{(s) => <Show when={s.count()}><a class="jump" href={`#${s.id}`} onClick={() => jumpTo(s.id)}>{s.title} <span class="jump-count">{s.count()}</span><Show when={s.id === "recent-activity"}><span class="sr-only">{s.count() === 1 ? " conversation" : " conversations"}</span></Show></a></Show>}</For></nav>
             </Show>
-            <Show when={!d().decide.length && !d().review.length && !emailCount() && !proposals.shown() && !d().fyi.length && !d().stale.length && !failed()?.total}><div class="caught-up"><Icon name="check" /><div><div class="strong">You're all caught up</div><p>Nothing needs your attention. Explore a channel or check the <A href="/queue">work queue</A>.</p></div></div></Show>
+            <Show when={!d().decide.length && !d().review.length && !d().signups?.length && !emailCount() && !proposals.shown() && !d().fyi.length && !d().stale.length && !failed()?.total}><div class="caught-up"><Icon name="check" /><div><div class="strong">You're all caught up</div><p>Nothing needs your attention. Explore a channel or check the <A href="/queue">work queue</A>.</p></div></div></Show>
             {section("Decisions", "attention-decisions", () => d().decide)}
             {section("Reviews", "attention-reviews", () => d().review)}
+            <Show when={d().signups?.length}>
+              <h2 id="attention-signups" class="section-heading attention-section" tabIndex={-1}>Requests to join</h2>
+              <For each={d().signups}>{(s: Signup) => <SignupCard s={s} teams={d().signup_teams} onDone={async (n) => { setNotice(""); await refetch(); setNotice(n); heading?.focus(); }} />}</For>
+            </Show>
             <Show when={emailCount()}>
               {/* Email (ADR 0019, P2a; mue email send|reject|follow-up|dismiss): Send email, Follow-up due, Reopened by email. */}
               <h2 id="attention-email" class="section-heading attention-section" tabIndex={-1}>Email</h2>

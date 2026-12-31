@@ -36,8 +36,15 @@ describe("schedules", () => {
 
   test("a due schedule creates one thread, owned by the default owner", async () => {
     await apply("channels/people/decide/channel.yaml", (s) => `${s}ops:\n  schedules:\n    - { id: every, cron: "* * * * *", title: "Check {{date}}" }\n`);
-    await opsTick(env.ctx);
-    await opsTick(env.ctx);
+    const minute = Math.floor(Date.now() / 60_000) * 60_000; // read once: a tick in the next minute is a new fire
+    try {
+      setSystemTime(minute);
+      await opsTick(env.ctx);
+      setSystemTime(minute + 59_999);
+      await opsTick(env.ctx);
+    } finally {
+      setSystemTime();
+    }
     const rows = await env.sql`select t.title, l.owner_id from threads t join lineages l on l.root_id = t.lineage_id where t.title like 'Check %'`;
     expect(rows.length).toBe(1);
     expect(rows[0]!["owner_id"]).toBe(ada.memberId);

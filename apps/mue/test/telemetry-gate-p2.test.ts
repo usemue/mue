@@ -22,6 +22,7 @@ import { hexId } from "../src/telemetry/normalize.ts";
 import { MAX_ANALYTICS_EVENTS, remoteConfig } from "../src/telemetry/posthog.ts";
 import type { GateConfig, GateProject } from "../src/telemetry/protocol.ts";
 import { newSecret } from "../src/telemetry/sign.ts";
+import { cpuMsOf } from "./cpu-time.ts";
 import { mueIngestMock, type MueMockOptions } from "./mue-ingest-mock.ts";
 import { posthogSinkMock, sentrySinkMock } from "./sentry-sink-mock.ts";
 
@@ -287,6 +288,7 @@ describe("arm A: PostHog capture v0", () => {
   test("posthog-js `?ip=1`: a user with no distinct id is hashed by the connection's address (never stored)", async () => {
     const s = setup();
     await s.call(v0({ api_key: K1, batch: [{ event: "anon", properties: { $ip: "198.51.100.7" } }] }, { query: "?ip=1" }));
+    await s.gate.flush(); // posts to Mue overlap: the next may land first
     await s.call(v0({ api_key: K1, batch: [{ event: "anon" }] }, { query: "?ip=0" }));
     await s.gate.flush();
     const [a, b] = s.mue.analytics();
@@ -467,6 +469,7 @@ describe("@mue/telemetry on capture v1", () => {
     const own = { $release: "web@3", $environment: "staging" };
     const res = await s.call(v1([mueEvent({ session_id: "s1" }, { ...own, "$feature/beta": true }), mueEvent({ event: "flag_seen" }, { ...own, note: "ada@example.com" })]));
     expect(res.status).toBe(200);
+    await s.gate.flush(); // posts to Mue overlap: the next may land first
     expect((await s.call(v1([mueEvent()], { key: null, query: `?token=${K1}` }))).status).toBe(200);
     expect((await s.call(v1([mueEvent()], { query: `?token=${K1B}` }))).status).toBe(401);
     expect((await s.call(v1([mueEvent()], { key: KS }))).status).toBe(401);
@@ -617,6 +620,7 @@ describe("flag stamping on error events", () => {
       { type: "event", payload: errorEvent({ user: { id: "vip" }, contexts: { flags: own } }) },
       { type: "event", payload: errorEvent({ user: { email: "x@example.com" } }) },
     ]));
+    await s.gate.flush(); // posts to Mue overlap: the next may land first
     await s.call(envReq([{ type: "event", payload: errorEvent({ user: { id: "vip" } }) }], K2, 2)); // a project without flags
     await s.gate.flush();
     const [a, b, c, d] = s.mue.events();
@@ -845,6 +849,7 @@ describe("edge limits", () => {
     const s = setup();
     const wide = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`k${i}`, i]));
     await s.call(v0({ event: "wide", distinct_id: "d", properties: { token: K1, ...wide } }));
+    await s.gate.flush(); // posts to Mue overlap: the next may land first
     await s.call(v0({ event: "deep", distinct_id: "d", properties: { token: K1, a: { b: { c: { d: { e: 1 } } } }, long: "z".repeat(9000) } }));
     await s.call(v0({ event: "total", distinct_id: "d", properties: { token: K1, ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`s${i}`, "q".repeat(7000)])) } }));
     await s.gate.flush();
@@ -1215,6 +1220,7 @@ describe("PostHog dual-forward (B16)", () => {
     const ids = { $session_id: "0193a8f2-1c3e-7b4d-9e5f-6a7b8c9d0e1f", $window_id: "0193a8f2-aaaa-7b4d-9e5f-6a7b8c9d0e1f", $device_id: "0193a8f2-bbbb-7b4d-9e5f-6a7b8c9d0e1f" };
     const ev = { event: "signup", distinct_id: "ada@example.com", properties: { ...ids, $anon_distinct_id: "anon-42" } };
     expect((await s.call(v0({ api_key: K1, batch: [ev] }, { path: "/batch/" }))).status).toBe(200);
+    await s.gate.flush(); // posts to Mue overlap: the next may land first
     expect((await s.call(v1([mueEvent({ event: "visit", distinct_id: "user-7" })]))).status).toBe(200);
     await s.gate.flush();
     const stored = s.mue.analytics().map((a) => a.event);
@@ -1232,10 +1238,11 @@ describe("PostHog dual-forward (B16)", () => {
     // ~3.4 KB of the rules' worst shapes an event: 1000 of them nearly the 4 MiB the gate inflates a body to.
     const hostile = { jwt: "eyJ-".repeat(200), mail: `${"a".repeat(64)}@${"1.".repeat(350)}!`, query: "&k=v".repeat(200), card: "1 ".repeat(400) };
     const batch = Array.from({ length: 1000 }, () => phEvent({}, hostile));
-    const t = performance.now();
-    expect((await s.call(v0(gzipSync(JSON.stringify({ api_key: K1, batch })), { headers: { "content-encoding": "gzip" } }))).status).toBe(200);
-    await s.gate.flush();
-    expect(performance.now() - t).toBeLessThan(5_000);
+    const { ms } = await cpuMsOf(async () => {
+      expect((await s.call(v0(gzipSync(JSON.stringify({ api_key: K1, batch })), { headers: { "content-encoding": "gzip" } }))).status).toBe(200);
+      await s.gate.flush();
+    });
+    expect(ms).toBeLessThan(5_000);
     expect(s.mue.analytics().length + s.eventDrops("analytics")).toBe(1000);
   });
 

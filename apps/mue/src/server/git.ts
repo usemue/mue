@@ -1,7 +1,7 @@
 // Git content store: one server-written repository per content repo. Writes go through
 // a per-repo writer (an in-process queue; one server process owns the repo), each
 // commit gets a revision number `<repo>@r<n>`, and main is never rewound.
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { conflict, invalid, notFound } from "../domain/problem.ts";
 import type { Sql } from "./db.ts";
 
@@ -31,10 +31,106 @@ async function gitBytes(dir: string, args: string[], input?: string): Promise<Ar
 const asText = (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) => new Response(bytes).text();
 const git = async (dir: string, args: string[], input?: string): Promise<string> => asText(await gitBytes(dir, args, input));
 
-/** Content paths are relative, normalized and inside the repo; config paths are never content. */
+/** An object as `cat-file --batch` gives it. */
+interface Obj { oid: string; type: string; bytes: Uint8Array<ArrayBuffer> }
+
+/**
+ * One `git cat-file --batch` answering many questions: starting git for each file read was most of what the server
+ * spent on Git. It looks names and objects up afresh for every question, so it sees each commit as it lands, and exits
+ * by itself when the server does. Every `tickMs` it is closed if nothing is asked (its pipes, memory and any packs
+ * `git gc` has replaced are let go; the next question starts another), and killed if it hangs.
+ */
+class CatFile {
+  open = true;
+  /** Outstanding questions, in the order asked, which is the order of the answers. */
+  private waiting: ((o: Obj | null | undefined) => void)[] = [];
+  private readonly p;
+  private quiet = false;
+
+  constructor(dir: string, tickMs: number) {
+    this.p = Bun.spawn(["git", "-C", dir, "cat-file", "--batch"], {
+      stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+    });
+    this.p.unref();
+    const tick = setInterval(() => {
+      if (!this.waiting.length) this.close();
+      else if (this.quiet) this.p.kill("SIGKILL");
+      this.quiet = true;
+    }, tickMs);
+    tick.unref();
+    void this.listen().catch(() => {}).finally(() => {
+      clearInterval(tick);
+      this.close();
+      for (const answer of this.waiting.splice(0)) answer(undefined);
+    });
+  }
+
+  /** The object `spec` names; null: there is none; undefined: the process died first, so nobody knows. */
+  ask(spec: string): Promise<Obj | null | undefined> {
+    return new Promise((answer) => {
+      // Only a process with a question out keeps a script (`mue-server admin …`) from ending.
+      if (this.waiting.push(answer) === 1) {
+        this.quiet = false;
+        this.p.ref();
+      }
+      this.p.stdin.write(`${spec}\n`);
+      this.p.stdin.flush();
+    });
+  }
+
+  /** No more questions: git answers those it has, then exits. */
+  close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.p.stdin.end();
+  }
+
+  /** Each answer is a line `<oid> <type> <size>`, the bytes and a newline; or, with no such object, a line alone. */
+  private async listen(): Promise<void> {
+    let head: { oid: string; type: string; size: number } | null = null;
+    // The chunks of an answer longer than one, joined once it is whole.
+    let parts: Uint8Array[] = [], have = 0;
+    for await (const chunk of this.p.stdout as unknown as AsyncIterable<Uint8Array>) {
+      this.quiet = false;
+      parts.push(chunk);
+      have += chunk.length;
+      if (head && have <= head.size) continue;
+      let buf = Buffer.concat(parts, have);
+      for (;;) {
+        if (!head) {
+          const nl = buf.indexOf(10);
+          if (nl < 0) break;
+          const m = /^([0-9a-f]+) (\w+) (\d+)$/.exec(buf.toString("utf8", 0, nl));
+          buf = buf.subarray(nl + 1);
+          if (!m) {
+            this.answer(null);
+            continue;
+          }
+          head = { oid: m[1]!, type: m[2]!, size: Number(m[3]) };
+        }
+        if (buf.length <= head.size) break;
+        this.answer({ oid: head.oid, type: head.type, bytes: new Uint8Array(buf.subarray(0, head.size)) });
+        buf = buf.subarray(head.size + 1);
+        head = null;
+      }
+      parts = [buf];
+      have = buf.length;
+    }
+  }
+
+  private answer(o: Obj | null): void {
+    this.waiting.shift()?.(o);
+    if (!this.waiting.length) this.p.unref();
+  }
+}
+
+/**
+ * Content paths are relative, normalized and inside the repo; config paths are never content. No NUL: git and the
+ * file system would stop there, at another file than the one the access rules judged.
+ */
 export function safePath(path: string): string {
   const p = path.replace(/^\/+/, "");
-  if (!p || p.split("/").some((s) => s === ".." || s === "." || s === "" || s.startsWith(".git")) || p.length > 300) {
+  if (!p || p.includes("\0") || p.split("/").some((s) => s === ".." || s === "." || s === "" || s.startsWith(".git")) || p.length > 300) {
     throw invalid("bad_path", `invalid content path '${path}'`);
   }
   return p;
@@ -56,8 +152,9 @@ export class Repo {
   /** Projections behind HEAD (a commit's `committed` hook failed); `recover` brings them up to HEAD. */
   stale = false;
   recover: (() => Promise<void>) | null = null;
+  private objects: { git: CatFile; of: string } | null = null;
 
-  constructor(public readonly name: string, public readonly dir: string, private readonly sql: Sql, private readonly kind: "content" | "config_archive" = "content") {}
+  constructor(public readonly name: string, public readonly dir: string, private readonly sql: Sql, private readonly kind: "content" | "config_archive" = "content", private readonly tickMs = 10_000) {}
 
   async ensure(): Promise<void> {
     if (existsSync(`${this.dir}/.git`)) {
@@ -85,8 +182,24 @@ export class Repo {
                    having not exists (select 1 from repo_revisions where repo = ${this.name} and sha = ${head})`;
   }
 
+  /** `CatFile.ask`, of the process for the repository now at `dir`: one deleted and made again gets a new process. */
+  private async object(spec: string): Promise<Obj | null | undefined> {
+    // The process reads a question only up to the line's end.
+    if (/[\r\n]/.test(spec)) return undefined;
+    // Its birth time too: a new folder often gets the inode of the one just deleted.
+    const at = statSync(`${this.dir}/.git`, { bigint: true, throwIfNoEntry: false });
+    const of = at && `${at.dev}:${at.ino}:${at.birthtimeNs}`;
+    if (this.objects && (!this.objects.git.open || this.objects.of !== of)) {
+      this.objects.git.close();
+      this.objects = null;
+    }
+    if (!of) return undefined;
+    this.objects ??= { git: new CatFile(this.dir, this.tickMs), of };
+    return this.objects.git.ask(spec);
+  }
+
   async head(): Promise<string> {
-    return (await git(this.dir, ["rev-parse", "HEAD"])).trim();
+    return (await this.object("HEAD"))?.oid ?? (await git(this.dir, ["rev-parse", "HEAD"])).trim();
   }
 
   /** Resolve `r<n>`, a number, a SHA or undefined (HEAD) to a commit SHA. */
@@ -99,7 +212,7 @@ export class Repo {
       return r.sha;
     }
     if (!/^[0-9a-f]{7,40}$/.test(rev)) throw invalid("bad_rev", `invalid revision '${rev}'`);
-    const sha = await git(this.dir, ["rev-parse", "--verify", `${rev}^{commit}`]).catch(() => null);
+    const sha = (await this.object(`${rev}^{commit}`))?.oid ?? await git(this.dir, ["rev-parse", "--verify", `${rev}^{commit}`]).catch(() => null);
     if (sha === null) throw notFound(`revision ${this.name}@${rev}`);
     return sha.trim();
   }
@@ -113,7 +226,10 @@ export class Repo {
   async read(path: string, rev?: string | null): Promise<string | null> {
     const sha = await this.resolve(rev);
     try {
-      return await git(this.dir, ["cat-file", "blob", `${sha}:${safePath(path)}`]);
+      const spec = `${sha}:${safePath(path)}`;
+      const o = await this.object(spec);
+      if (o !== undefined) return o?.type === "blob" ? await asText(o.bytes) : null;
+      return await git(this.dir, ["cat-file", "blob", spec]);
     } catch {
       return null;
     }

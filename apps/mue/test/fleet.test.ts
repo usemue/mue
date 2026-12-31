@@ -8,7 +8,6 @@ import { leadAssignment, type Actor } from "../src/domain/access.ts";
 import { compile } from "../src/domain/config.ts";
 import { createSession, issueTicket, LEAD_DEVICE } from "../src/server/auth.ts";
 import { active, createDraft, mergeDraft } from "../src/server/config.ts";
-import { migrate, tx } from "../src/server/db.ts";
 import { buildApp } from "../src/server/http.ts";
 import * as people from "../src/server/people.ts";
 import { slidingWindow } from "../src/server/ratelimit.ts";
@@ -86,7 +85,7 @@ async function queuedBehind<A, B>(first: () => Promise<A>, second: () => Promise
   });
   await held;
   const waiting = async () => (await env.sql<{ n: number }[]>`select count(*)::int n from pg_stat_activity
-    where datname = current_database() and wait_event_type = 'Lock' and query ilike '%from members where id = $1 for update%'`)[0]!.n;
+    where datname = current_database() and wait_event_type = 'Lock' and query ilike '%from members where id = % update%'`)[0]!.n;
   const a = first();
   await until(async () => (await waiting()) === 1);
   const b = second();
@@ -113,6 +112,7 @@ async function fleetOf(n: number, capacity = 1) {
 async function reset() {
   clients++;
   await call("POST", "/v1/fleet/qa-worker/revoke", { live: true });
+  await env.sql`delete from provider_holds`;
   for (const t of await env.sql<{ id: string }[]>`select id from threads where state in ('ready','blocked','waiting','claimed')`) {
     await w.threadVerb(env.ctx, ada, t.id, "cancel").catch(() => {});
   }
@@ -300,10 +300,11 @@ describe("class tokens", () => {
       expect(await claimRow(o["claim_id"])).toMatchObject({ status: "ended", end_reason: "suspended" });
       expect((await w.getThread(env.sql, th.id)).state).toBe("ready");
       expect((await hostRow(a!.id))?.pruned_at).toBeInstanceOf(Date);
-      expect((await enrol(classToken)).status).toBe(403);
+      expect((await enrol(classToken)).status).toBe(401);
     } finally {
       await people.suspend(env.ctx, ada, "qa-worker", false);
     }
+    expect((await enrol(classToken)).status).toBe(401);
   });
 });
 
@@ -385,7 +386,7 @@ describe("each wrapper is its own machine", () => {
 });
 
 describe("clearing holds", () => {
-  test("a sign-in notice names its wrapper when the agent has several; a misnamed filter clears nothing, over HTTP and in the CLI", async () => {
+  test("a sign-in notice names the class's hold when the agent has a permanent wrapper too; a misnamed filter clears nothing, over HTTP and in the CLI", async () => {
     await reset();
     const { wrappers: [a, b] } = await fleetOf(2);
     const signInFails = async (wr: { id: string; token: string }) => {
@@ -394,14 +395,16 @@ describe("clearing holds", () => {
       expect(o["thread"]["id"]).toBe(th.id);
       await w.report(env.ctx, wr.id, o["claim_id"], { outcome: "auth_hold" });
       await w.threadVerb(env.ctx, ada, th.id, "cancel");
-      return (await env.sql<{ body: string }[]>`select q.body from provider_holds p join questions q on q.id = p.notice_id where p.host_id = ${wr.id}`)[0]!.body;
+      return (await env.sql<{ body: string }[]>`select q.body from provider_holds p join questions q on q.id = p.notice_id where p.host_id = ${w.classHolder(id("qa-worker"))}`)[0]!.body;
     };
-    expect(await signInFails(a!)).toContain(`\`mue hold-clear qa-worker claudeAgent --wrapper ${a!.id}\``);
-    // Its only live wrapper needs no naming.
-    expect((await call("POST", `/v1/wrappers/${a!.id}/kick`, {})).status).toBe(200);
-    expect(await signInFails(b!)).toContain("`mue hold-clear qa-worker claudeAgent`");
+    // Its ephemeral wrappers share their holds, so several of them need no naming.
+    expect(await signInFails(a!)).toContain("`mue hold-clear qa-worker claudeAgent`");
+    expect((await call("POST", "/v1/people/qa-worker/holds/clear", { wrapper: a!.id })).status).toBe(200);
+    await env.sql`insert into hosts (id, member_id) values (${id("qa-worker")}, ${id("qa-worker")})`;
+    expect(await signInFails(b!)).toContain("`mue hold-clear qa-worker claudeAgent --wrapper class`");
+    await env.sql`delete from hosts where id = ${id("qa-worker")}`;
 
-    const held = async () => (await env.sql`select 1 from provider_holds where host_id = ${b!.id}`).length;
+    const held = async () => (await env.sql`select 1 from provider_holds where host_id = ${w.classHolder(id("qa-worker"))}`).length;
     const refused = await call("POST", "/v1/people/qa-worker/holds/clear", { providr: "codex" });
     expect(refused.status).toBe(422);
     expect(refused.json["invalid"]).toEqual([{ path: "providr", message: "is not a field here" }]);
@@ -437,7 +440,7 @@ describe("clearing holds", () => {
       expect(await held()).toBe(0);
       // No body and {} name no filter: every hold.
       for (const body of [undefined, {}]) {
-        await env.sql`insert into provider_holds (host_id, provider, until) values (${b!.id}, 'claudeAgent', now() + interval '1 hour'), (${b!.id}, 'codex', now() + interval '1 hour')`;
+        await env.sql`insert into provider_holds (host_id, provider, until) values (${w.classHolder(id("qa-worker"))}, 'claudeAgent', now() + interval '1 hour'), (${w.classHolder(id("qa-worker"))}, 'codex', now() + interval '1 hour')`;
         expect((await call("POST", "/v1/people/qa-worker/holds/clear", body)).status).toBe(200);
         expect(await held()).toBe(0);
       }
@@ -449,17 +452,17 @@ describe("clearing holds", () => {
 });
 
 describe("pruning", () => {
-  test("the sweeper prunes a wrapper unheard for offline_after: session ended, claims requeued, affinity and holds cleared, row kept", async () => {
+  test("the sweeper prunes a wrapper unheard for offline_after: session ended, claims requeued, affinity cleared, its class's holds and the row kept", async () => {
     await reset();
     const { wrappers: [a, quiet] } = await fleetOf(2);
     const th = await post("lost with its machine");
     const o = (await offer(a!.token)).json;
     const waiting = await post("would resume there");
     await env.sql`update threads set resume_host_id = ${a!.id}, affinity_until = now() + interval '1 hour' where id = ${waiting.id}`;
-    // A sign-in hold with its open notice: the prune closes the notice too.
+    // The class's sign-in hold with its open notice outlives it; one placed on the wrapper itself, before they were shared, does not.
     const notice = `qn_pruned_${a!.id}`;
     await env.sql`insert into questions (id, thread_id, blocking, to_kind, to_id, body, pattern) values (${notice}, null, false, 'role', 'admin', 'could not sign in', 'fyi')`;
-    await env.sql`insert into provider_holds (host_id, provider, until, reason, notice_id) values (${a!.id}, 'claudeAgent', now() + interval '1 hour', 'auth', ${notice})`;
+    await env.sql`insert into provider_holds (host_id, provider, until, reason, notice_id) values (${a!.id}, 'claudeAgent', now() + interval '1 hour', 'auth', ${notice}), (${w.classHolder(id("qa-worker"))}, 'codex', now() + interval '1 hour', 'auth', null)`;
     await env.sql`update hosts set last_seen_at = now() - interval '61 minutes' where id = ${a!.id}`;
     // One never heard from since it enrolled goes the same way, by when it enrolled.
     await env.sql`update hosts set last_seen_at = null, created_at = now() - interval '2 hours' where id = ${quiet!.id}`;
@@ -469,7 +472,7 @@ describe("pruning", () => {
     expect(await claimRow(o["claim_id"])).toMatchObject({ status: "ended", end_reason: "wrapper_pruned" });
     expect((await w.getThread(env.sql, th.id))).toMatchObject({ state: "ready", resume: { outcome: "wrapper_pruned" } });
     expect((await env.sql`select resume_host_id from threads where id = ${waiting.id}`)[0]!["resume_host_id"]).toBeNull();
-    expect((await env.sql`select 1 from provider_holds where host_id = ${a!.id}`).length).toBe(0);
+    expect(await env.sql`select provider from provider_holds`).toEqual([{ provider: "codex" }] as never);
     expect((await env.sql`select answered_via, answered_by from questions where id = ${notice}`)[0]).toEqual({ answered_via: "closed", answered_by: null });
     expect(await hostRow(a!.id)).toMatchObject({ member_id: id("qa-worker"), ephemeral: true, pruned_at: expect.any(Date) });
     const [ev] = await env.sql<{ payload: Record<string, unknown> }[]>`select payload from events where kind = 'wrapper.pruned' and payload->>'host_id' = ${a!.id}`;
@@ -903,7 +906,7 @@ describe("a pruned wrapper never gets affinity back (ADR 0014)", () => {
     await w.report(env.ctx, a!.id, o["claim_id"], { outcome: "limit_hold" });
     expect((await w.getThread(env.sql, th.id)).state).toBe("ready");
     expect(await affinity(th.id)).toMatchObject({ resume_host_id: null, affinity_until: null });
-    expect((await env.sql`select 1 from provider_holds where host_id = ${a!.id}`).length).toBe(0);
+    expect((await env.sql`select 1 from provider_holds`).length).toBe(0);
   });
 
   test("control: a live wrapper, ephemeral or permanent, still gets its 24h affinity back", async () => {
@@ -1044,55 +1047,5 @@ describe("the People view's action facts", () => {
   test("a permanent wrapper is never kickable, by anyone", async () => {
     const claude = (await call("GET", "/v1/members")).json["members"].find((m: any) => m.handle === "claude");
     expect((claude.wrappers ?? []).every((x: any) => x.kick === false)).toBe(true);
-  });
-});
-
-describe("migration 0034", () => {
-  test("every existing wrapper becomes its agent's permanent one: claims, affinity, holds and host sessions still resolve", async () => {
-    const m = await testEnv();
-    try {
-      const a = m.actor("ada");
-      const claude = m.snap.byHandle.get("claude")!;
-      const codex = m.snap.byHandle.get("codex")!;
-      await m.sql`insert into hosts (member_id, adverts) values (${claude}, ${m.sql.json({ ...ADVERT, capacity: 5 } as never)})`;
-      const th = await w.postRoot(m.ctx, a, "dev/implement", { title: "before", body: "" });
-      const o = (await w.offer(m.ctx, claude))!;
-      const host = await createSession(m.ctx, claude, "host");
-      const orphan = await createSession(m.ctx, codex, "host");
-      await m.sql`insert into provider_holds (host_id, provider, until) values (${claude}, 'codex', now() + interval '1 hour')`;
-      const next = await w.postRoot(m.ctx, a, "dev/implement", { title: "pinned", body: "" });
-      await m.sql`update threads set resume_host_id = ${claude}, affinity_until = now() + interval '1 hour' where id = ${next.id}`;
-      // Back to just before 0033.
-      await m.sql.unsafe(`
-        drop table preview_viewers;
-        drop table previews;
-        drop table fleet_tokens;
-        drop index sessions_host; alter table sessions drop column host_id;
-        alter table claims drop constraint claims_host_id_fkey;
-        drop trigger hosts_default_id on hosts; drop function hosts_default_id();
-        drop index hosts_one_permanent; drop index hosts_member;
-        alter table hosts drop constraint hosts_pkey;
-        alter table hosts drop column id, drop column name, drop column instance_id, drop column ephemeral, drop column leads,
-          drop column offline_after, drop column pruned_at, drop column created_at;
-        alter table hosts add primary key (member_id);
-        alter table claims add constraint claims_host_id_fkey foreign key (host_id) references members(id);
-        delete from schema_migrations where name in ('0033_fleet_wrappers.sql', '0051_previews.sql', '0055_preview_viewers.sql');`);
-      await migrate(m.sql);
-      expect((await m.sql`select id, member_id, ephemeral, leads, pruned_at from hosts order by id`).map((r) => ({ ...r }))).toEqual([
-        // codex held only a host session: it gets its permanent row too.
-        ...[{ id: claude, member_id: claude }, { id: codex, member_id: codex }].sort((x, y) => x.id.localeCompare(y.id)).map((r) => ({ ...r, ephemeral: false, leads: true, pruned_at: null })),
-      ]);
-      expect((await m.sql`select host_id from claims where id = ${o.claim_id}`)[0]!["host_id"]).toBe(claude);
-      expect((await m.sql`select host_id from sessions where kind = 'host' order by member_id`).map((r) => r["host_id"]).sort()).toEqual([claude, codex].sort());
-      // The backfilled wrapper serves as before: its session, its affinity and its holds.
-      const hi = await buildApp(m.ctx).fetch(new Request("http://test/v1/host/hello", { method: "POST", headers: { authorization: `Bearer ${host}`, "content-type": "application/json" }, body: JSON.stringify({ ...ADVERT, capacity: 5 }) }));
-      expect(hi.status).toBe(200);
-      expect((await tx(m.sql, (t) => w.heldProviders(t, claude))).map((h) => h.provider)).toEqual(["codex"]);
-      expect((await w.offer(m.ctx, { memberId: claude, hostId: claude }))!.thread.id).toBe(next.id);
-      expect(th.id).toBeTruthy();
-      expect(orphan).toBeTruthy();
-    } finally {
-      await m.close();
-    }
   });
 });

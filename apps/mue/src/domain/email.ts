@@ -3,7 +3,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { DOMAIN_NAME } from "./config.ts";
 import { formatBytes } from "./files.ts";
-import { fenceUntrusted } from "./prompt.ts";
+import { fenceUntrusted } from "./fence.ts";
 
 export type Verdict = "PASS" | "FAIL" | "GRAY" | "PROCESSING_FAILED" | "DISABLED";
 export interface Verdicts { spam: Verdict; virus: Verdict; spf: Verdict; dkim: Verdict; dmarc: Verdict; dmarcPolicy: string | null }

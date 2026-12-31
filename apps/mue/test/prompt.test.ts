@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { compile } from "../src/domain/config.ts";
-import { fenceUntrusted, leadFingerprint, leadShownFrom, renderContinuation, renderLeadContinuation, renderLeadPrompt, renderPrompt, stepFingerprint, type LeadPromptInput } from "../src/domain/prompt.ts";
+import { fenceUntrusted } from "../src/domain/fence.ts";
+import { leadFingerprint, leadShownFrom, renderContinuation, renderLeadContinuation, renderLeadPrompt, renderPrompt, stepFingerprint, type LeadPromptInput } from "../src/domain/prompt.ts";
 import { renderExits } from "../src/domain/exits.ts";
 import { seedFiles } from "../src/server/seed.ts";
 

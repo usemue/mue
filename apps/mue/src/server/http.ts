@@ -5,20 +5,22 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { UpgradeWebSocket } from "hono/ws";
 import { adminActor, can, canEditPath, canReadPath, canWriteDoc, refuse, visible, type Actor } from "../domain/access.ts";
 import { canonical, compile, type Snapshot } from "../domain/config.ts";
+import { parse as parseYaml } from "../domain/config-yaml.ts";
 import type { ExitRequest } from "../domain/exits.ts";
 import { newId, sha256 } from "../domain/ids.ts";
 import { conflict, forbidden, invalid, notFound, Problem } from "../domain/problem.ts";
+import { advertisedEnvironments } from "../domain/environment-advert.ts";
 import { advertRuns } from "../domain/run-key.ts";
 import { WRAPPER_ADAPTERS } from "../domain/runs.ts";
 import type { LeadRunSpec } from "../schema/config.ts";
 import { ROUTES, type RouteId } from "../schema/routes.ts";
-import { agentSession, authenticate, BROWSER_SECONDS, issueTicketAs, redeem, revokeSession, type AuthedSession } from "./auth.ts";
+import { agentSession, authenticate, BROWSER_SECONDS, issueLoginCode, issueTicketAs, redeem, redeemCode, revokeSession, type AuthedSession } from "./auth.ts";
 import {
-  active, activeFor, adaptersDraft, applyChanges, checkScheduleOwners, closeDraft, configActor, createDraft, draftBase, draftPreview, getDraft, mergeDraft, moveDraft, ownerRunWarnings, proposeDraft, readableConfig, revisionNumber, routeWarnings, snapshotFor, unnamedRuns, updateDraft, validateBundle, type DraftRow,
+  active, activeFor, adaptersDraft, applyChanges, checkScheduleOwners, closeDraft, configActor, createDraft, draftBase, draftPreview, getDraft, mergeDraft, moveDraft, ownerRunWarnings, proposeDraft, readableConfig, revisionNumber, routeWarnings, sentChanges, snapshotFor, unnamedRuns, updateDraft, validateBundle, type DraftRow,
   type Changes, type Expect,
 } from "./config.ts";
 import type { Ctx } from "./context.ts";
-import type { Tailer, TailEvent } from "./events.ts";
+import { cutsSessions, type Tailer, type TailEvent } from "./events.ts";
 import { doctor, kill, kills, lift, why } from "./ops.ts";
 import { safePath } from "./git.ts";
 import * as contactChanges from "./contact-changes.ts";
@@ -43,6 +45,8 @@ import { clearHolds } from "./holds.ts";
 import { agentGuide, cliOnboarding, hostOnboarding, installationPage, installationSkill } from "./install.ts";
 import { releaseCache, releaseHeaders, SKILL_FILE, type ServerRelease } from "./release.ts";
 import * as passkeys from "./passkeys.ts";
+import * as sso from "./sso.ts";
+import * as signups from "./signups.ts";
 import * as previews from "./previews.ts";
 import * as runners from "./runners/admin.ts";
 import type { Tunnels } from "./preview-gateway.ts";
@@ -64,7 +68,7 @@ import { actInWake } from "./leadlane.ts";
 import type { SlackAdapter } from "../connectors/slack/adapter.ts";
 import { listConnectors, type ConnectorCore } from "./connectors.ts";
 import * as links from "./connector-links.ts";
-import { parse as parseYaml, stringify as toYaml } from "yaml";
+import { stringify as toYaml } from "yaml";
 import { GATE_CONFIG_PATH, INGEST_PATH, MAX_BATCH_BYTES } from "../telemetry/protocol.ts";
 import { gateConfig, gateFor, gateOf, ingest, noteGate, verifyGate, type GateRow } from "./telemetry-ingest.ts";
 import * as tel from "./telemetry-issues.ts";
@@ -412,7 +416,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
     },
     "config.validate": async ({ actor, body }) => {
       const snap = await active(ctx);
-      const changes = (body["files"] ?? {}) as Changes;
+      const changes = sentChanges(body["files"]);
       const files = { ...snap.files };
       for (const [k, val] of Object.entries(changes)) if (val === null) delete files[k]; else files[k] = val;
       const next = validateBundle(files, { prior: snap, reader: { snap, actor, changes } });
@@ -423,7 +427,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
     "config.adapters": ({ actor }) => adaptersDraft(ctx, actor),
     "config.drafts.create": async ({ actor, body }) => {
       const base = str(body["base_rev"]);
-      return createDraft(ctx, actor, (body["files"] ?? {}) as Changes, str(body["title"]) ?? "", (body["expect"] ?? {}) as Expect, base ? { base: await draftBase(ctx, base), unchanged: [] } : undefined);
+      return createDraft(ctx, actor, sentChanges(body["files"]), str(body["title"]) ?? "", (body["expect"] ?? {}) as Expect, base ? { base: await draftBase(ctx, base), unchanged: [] } : undefined);
     },
     "config.drafts.list": async ({ actor }) => {
       const snap = await active(ctx);
@@ -445,7 +449,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
       return { ...d, can, expect: shownExpect(current, actor, d.expect), diff: draftPreview(base, d, readable) };
     },
     "config.drafts.update": async ({ actor, p, body }) => {
-      const d = await updateDraft(ctx, actor, p["id"]!, Number(body["version"]), (body["files"] ?? {}) as Changes);
+      const d = await updateDraft(ctx, actor, p["id"]!, Number(body["version"]), sentChanges(body["files"]));
       return { ...d, expect: shownExpect(await active(ctx), actor, d.expect) };
     },
     "config.drafts.merge": ({ actor, p, body }) => mergeDraft(ctx, actor, p["id"]!, Number(body["expected_version"]), need(body, "diff_hash")),
@@ -605,9 +609,26 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
       if (!["login", "cli-login", "host"].includes(purpose)) throw invalid("bad_purpose", "purpose is login, cli-login or host");
       const t = await issueTicketAs(ctx, actor, purpose as "login", need(body, "handle"));
       c.header("cache-control", "no-store");
-      return { ...t, url: purpose === "login" ? `${ctx.publicUrl}/login?t=${t.ticket}` : undefined, ...(purpose === "cli-login" ? cliOnboarding(ctx.publicUrl, t.ticket) : {}), ...(purpose === "host" ? hostOnboarding(ctx.publicUrl, need(body, "handle"), t.ticket) : {}) };
+      return { ...t, url: purpose === "login" ? `${ctx.publicUrl}/login?t=${t.ticket}` : undefined, ...(purpose === "login" && (await active(ctx)).members.get(t.member_id)?.kind === "human" ? { sign_in: await sso.linkForms(ctx, t.ticket) } : {}), ...(purpose === "cli-login" ? cliOnboarding(ctx.publicUrl, t.ticket) : {}), ...(purpose === "host" ? hostOnboarding(ctx.publicUrl, need(body, "handle"), t.ticket) : {}) };
     },
-    "auth.exchange": async ({ body }) => redeem(ctx, need(body, "ticket"), ["cli-login", "login"], "cli", str(body["device"]) ?? null),
+    "auth.exchange": async ({ c, body }) => (body["code"] !== undefined
+      ? redeemCode(ctx, need(body, "code"), need(body, "verifier"), str(body["device"]) ?? null, clientOf(c))
+      : redeem(ctx, need(body, "ticket"), ["cli-login", "login"], "cli", str(body["device"]) ?? null)),
+    "auth.code": ({ c, actor, body }) => {
+      c.header("cache-control", "no-store");
+      return issueLoginCode(ctx, actor, need(body, "challenge"));
+    },
+    "auth.providers": () => sso.listProviders(ctx),
+    "identities.list": ({ actor, q }) => sso.listIdentities(ctx, actor, q["member"] || undefined),
+    "identities.unlink": ({ actor, p }) => sso.unlinkIdentity(ctx, actor, p["id"]!),
+    "signups.list": ({ actor }) => signups.listSignups(ctx, actor),
+    "signups.approve": ({ actor, p, body }) => {
+      const teams = body["teams"];
+      if (teams !== undefined && !(Array.isArray(teams) && teams.every((x) => typeof x === "string"))) throw invalid("bad_field", "teams is a list of team names");
+      return signups.approveSignup(ctx, actor, p["id"]!, teams ? { teams } : {});
+    },
+    "signups.deny": ({ actor, p }) => signups.denySignup(ctx, actor, p["id"]!),
+    "signups.reopen": ({ actor, p }) => signups.reopenSignup(ctx, actor, p["id"]!),
     "auth.logout": async ({ session }) => {
       if (session) await revokeSession(ctx, session.sessionId);
       return {};
@@ -646,6 +667,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
       const agent = snap.members.get(agentId);
       if (agent?.kind !== "agent") throw forbidden("this wrapper's member is not an agent in the configuration");
       const disk = diskOf(body);
+      const environments = advertisedEnvironments(body["environments"]);
       const advert: w.Advert = {
         // Read once, here: other agents' offers and pages read it too, so what is no run or no option is left out.
         runs: advertRuns(body["runs"]),
@@ -654,6 +676,8 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
         scripts: body["scripts"] === true,
         ...(str(body["runtime_mode"]) ? { runtime_mode: str(body["runtime_mode"])! } : {}),
         ...(Number.isInteger(body["previews"]) ? { previews: body["previews"] as number } : {}),
+        ...(environments.length ? { environments } : {}),
+        ...(body["prepares"] === true ? { prepares: true } : {}),
       };
       // A hello without `disk` (an older wrapper, or one whose filesystem cannot say) clears what an earlier one reported.
       // This wrapper's own row: a second wrapper of the agent never overwrites it (ADR 0014).
@@ -860,6 +884,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
     "people.team_delete": ({ actor, p }) => people.deleteTeam(ctx, actor, p["team"]!),
     "people.team_members": ({ actor, p, body }) => people.setTeamMembers(ctx, actor, p["team"]!, { add: Array.isArray(body["add"]) ? (body["add"] as unknown[]).map(String) : [], remove: Array.isArray(body["remove"]) ? (body["remove"] as unknown[]).map(String) : [] }),
     "people.audit": ({ actor, p }) => people.auditMember(ctx, actor, p["handle"]!),
+    "fleet.demand": ({ actor }) => fleet.fleetDemand(ctx, actor),
     "fleet.rotate": ({ c, actor, p }) => {
       c.header("cache-control", "no-store");
       return fleet.rotateToken(ctx, actor, p["handle"]!);
@@ -1179,19 +1204,37 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
     }
   });
 
+  /**
+   * Close an open socket once its session ends: at once when its member is suspended or removed, or its sign-in account
+   * unlinked or refused by its provider (as soon as the tail says so), else within a minute. Answers how to stop looking.
+   */
+  const watchSession = (token: string | undefined, memberId: string, close: () => void): (() => void) => {
+    const check = () => void authenticate(ctx, token).catch(close);
+    const timer = setInterval(check, 60_000);
+    const off = opts.tailer?.subscribe((events) => {
+      if (events.some((e) => cutsSessions(e.kind) && e.payload?.["member_id"] === memberId)) check();
+    });
+    // It may have ended after the request was let in and before this looked.
+    check();
+    return () => (clearInterval(timer), off?.());
+  };
+
   // The tunnel a wrapper opens while it has a live preview (ADR 0022): it is asked for streams by preview ID, and asks for none.
   if (opts.tunnels && opts.upgradeWebSocket) {
     const tunnels = opts.tunnels;
     const tokenOf = (c: Context) => c.req.header("authorization")?.replace(/^Bearer\s+/i, "");
     app.get("/v1/host/tunnel", async (c, next) => {
       if (!ctx.previewDomain) throw new Problem(409, "previews_off", OFF_REASON);
-      c.set("hostId" as never, hostOf(await authenticate(ctx, tokenOf(c))) as never);
+      const session = await authenticate(ctx, tokenOf(c));
+      c.set("hostId" as never, hostOf(session) as never);
+      c.set("memberId" as never, session.actor.memberId as never);
       await next();
     }, opts.upgradeWebSocket((c) => {
       const token = tokenOf(c);
       const hostId = c.get("hostId" as never) as string;
+      const memberId = c.get("memberId" as never) as string;
       let end: ReturnType<Tunnels["attach"]> | null = null;
-      let recheck: ReturnType<typeof setInterval> | undefined;
+      let unwatch: (() => void) | undefined;
       return {
         onOpen(_e, ws) {
           const raw = ws.raw as ServerWebSocket;
@@ -1201,12 +1244,11 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
             buffered: () => raw.getBufferedAmount(),
             close: (why) => raw.close(4000, why),
           });
-          // As the live feed: a revoked or expired session loses its tunnel within a minute.
-          recheck = setInterval(() => void authenticate(ctx, token).catch(() => raw.close(4401, "session ended")), 60_000);
+          unwatch = watchSession(token, memberId, () => raw.close(4401, "session ended"));
         },
         onMessage: (e) => end?.receive(e.data),
         onClose() {
-          clearInterval(recheck);
+          unwatch?.();
           end?.gone();
         },
       };
@@ -1241,7 +1283,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
       const q = Object.fromEntries(new URL(c.req.url).searchParams);
       const key = c.req.header("idempotency-key");
       // Responses carrying credentials (login links, tickets, tokens) are never cached in plaintext.
-      const mutating = r.method !== "GET" && !["host.offer", "host.heartbeat", "people.invite", "auth.tickets", "me.agent.setup", "fleet.rotate", "auth.exchange", "host.enrol", "host.connect", "host.agent_session", "secrets.reveal", "claims.secrets", "claims.redeem", "runners.key",
+      const mutating = r.method !== "GET" && !["host.offer", "host.heartbeat", "people.invite", "auth.tickets", "me.agent.setup", "fleet.rotate", "auth.exchange", "auth.code", "host.enrol", "host.connect", "host.agent_session", "secrets.reveal", "claims.secrets", "claims.redeem", "runners.key",
         // A new gate's answer carries its signing secret.
         "telemetry.gate_new",
         // A set's body is the secret's value: its hash is never stored either (a weak value could be guessed from it).
@@ -1291,6 +1333,52 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
       return c.redirect(`/v1/previews/${next}/open`);
     } catch (e) {
       return c.html(`<p>${e instanceof Problem ? e.message : "Login failed"}. Ask an admin for a new link (<code>mue ticket login &lt;handle&gt;</code>).</p>`, 401);
+    }
+  });
+
+  // Signing in with a provider (ADR 0030): off to it, and back, in this browser alone (a sealed cookie). Every outcome lands on a
+  // page: Settings when linking an account, else the sign-in page, which says why (`web/sign-in.tsx`).
+  const flowCookie = (c: Context) => ({ ...cookieOpts(c), path: "/auth", maxAge: sso.FLOW_SECONDS });
+  const signInRefused = (c: Context, e: unknown, linking: boolean) => {
+    if (!(e instanceof sso.SignInRefused)) throw e;
+    return c.redirect(linking || e.linking ? `/settings?sign_in=${e.reason}` : `/?sign_in=${e.reason}`);
+  };
+  /** Whoever this browser is signed in as, or nobody. */
+  const browserActor = async (c: Context): Promise<Actor | null> => {
+    const token = getCookie(c, "mue_session");
+    return token ? authenticate(ctx, token).then((s) => s.actor, () => null) : null;
+  };
+  app.get("/auth/:provider/start", async (c) => {
+    c.header("cache-control", "no-store");
+    const q = c.req.query(), linking = q["link"] === "1";
+    // The provider sends people back to this server's own address, where the cookie must be: go there first, once.
+    const home = new URL(ctx.publicUrl).host;
+    if (![c.req.header("host"), c.req.header("x-forwarded-host")].includes(home) && q["home"] !== "1") {
+      return c.redirect(`${ctx.publicUrl}${c.req.path}?${new URLSearchParams({ ...q, home: "1" })}`);
+    }
+    try {
+      const r = await sso.startSignIn(ctx, c.req.param("provider"), { client: clientOf(c), next: q["next"], ticket: q["t"], choose: q["choose"] === "1", linking, actor: linking ? await browserActor(c) : null });
+      setCookie(c, sso.FLOW_COOKIE, r.cookie, flowCookie(c));
+      return c.redirect(r.url);
+    } catch (e) {
+      return signInRefused(c, e, linking);
+    }
+  });
+  app.get("/auth/:provider/callback", async (c) => {
+    c.header("cache-control", "no-store");
+    const cookie = getCookie(c, sso.FLOW_COOKIE);
+    deleteCookie(c, sso.FLOW_COOKIE, { path: "/auth" });
+    try {
+      const r = await sso.finishSignIn(ctx, c.req.param("provider"), { client: clientOf(c), cookie, search: new URL(c.req.url).search, actor: await browserActor(c), device: c.req.header("user-agent") ?? null });
+      if (r.kind === "again") {
+        setCookie(c, sso.FLOW_COOKIE, r.cookie, flowCookie(c));
+        return c.redirect(r.url);
+      }
+      if (r.kind === "linked") return c.redirect("/settings?sign_in=linked");
+      setCookie(c, "mue_session", r.token, cookieOpts(c));
+      return c.redirect(r.next);
+    } catch (e) {
+      return signInRefused(c, e, false);
     }
   });
 
@@ -1354,7 +1442,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
     }, opts.upgradeWebSocket(async (c) => {
       let actor: Actor | null = null;
       let off: (() => void) | null = null;
-      let recheck: ReturnType<typeof setInterval> | null = null;
+      let unwatch: (() => void) | undefined;
       const token = getCookie(c, "mue_session") ?? c.req.query("token");
       try {
         actor = (await authenticate(ctx, token)).actor;
@@ -1368,10 +1456,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
             return;
           }
           const a = actor;
-          // A revoked or expired session loses its feed within a minute.
-          recheck = setInterval(() => {
-            authenticate(ctx, token).catch(() => ws.close(4401, "session ended"));
-          }, 60_000);
+          unwatch = watchSession(token, a.memberId, () => ws.close(4401, "session ended"));
           off = tailer.subscribe((events: TailEvent[]) => {
             void (async () => {
               const snap = await active(ctx);
@@ -1390,7 +1475,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
                 if (e.kind.startsWith("kill.") || e.kind.startsWith("preview.") || e.kind.startsWith("reroute.") || e.kind.startsWith("runner.")) ops = true;
                 // A set or cleared secret changes what the Configuration page shows (Not set, version, Rotate): the flag names nothing.
                 if (e.kind.startsWith("config.") || e.kind === "secret.set" || e.kind === "secret.deleted") config = true;
-                if (e.kind.startsWith("ask.") || e.kind.startsWith("approval.") || e.kind === "thread.exit" || e.kind === "detector.fired") inbox = true;
+                if (e.kind.startsWith("ask.") || e.kind.startsWith("approval.") || e.kind === "thread.exit" || e.kind === "detector.fired" || e.kind.startsWith("signup.")) inbox = true;
                 // Every project change (ADR 0009): a sync, a transfer, a conclusion, a reopening, a kind made or unmade.
                 if (e.kind === "content.written" || e.kind.startsWith("project.")) content = true;
                 // A change in Rolodex (ADR 0024) names nobody: the flag says only to read again what may be read.
@@ -1420,7 +1505,7 @@ export function buildApp(ctx: Ctx, opts: { tailer?: Tailer; upgradeWebSocket?: U
         },
         onClose() {
           off?.();
-          if (recheck) clearInterval(recheck);
+          unwatch?.();
         },
       };
     }));

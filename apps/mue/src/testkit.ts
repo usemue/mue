@@ -1,4 +1,4 @@
-// Testkit: one throwaway Postgres cluster per run, a migrated template database,
+// Testkit: one throwaway Postgres cluster per process of tests, a migrated template database,
 // one clone per test file. Never mock the database.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,6 +12,7 @@ import { seedFiles } from "./server/seed.ts";
 import { reconcileProjects } from "./server/content.ts";
 
 let clusterP: Promise<Cluster> | null = null;
+const RUN = Date.now().toString(36); // processes that take turns on one cluster may get the same pid
 let n = 0;
 const dataDirs: string[] = [];
 let stopCluster: (() => void) | null = null;
@@ -25,18 +26,35 @@ export function stopTestCluster(): void {
   dataDirs.length = 0;
 }
 
-async function cluster(): Promise<Cluster> {
-  clusterP ??= (async () => {
-    const dir = mkdtempSync(`${tmpdir()}/mue-test-`);
+/** A throwaway cluster with the migrated template database; `stop` also removes its files. */
+export async function newTestCluster(): Promise<{ cluster: Cluster; stop: () => void }> {
+  const dir = mkdtempSync(`${tmpdir()}/mue-test-`);
+  const stop = () => {
+    Bun.spawnSync(["pg_ctl", "-D", `${dir}/data`, "-m", "immediate", "stop"]);
+    Bun.spawnSync(["rm", "-rf", dir]);
+  };
+  try {
     const c = await startCluster(dir, 20000 + Math.floor(Math.random() * 20000), { throwaway: true });
     await ensureDatabase(c, "mue_template");
     const sql = connect({ host: c.socketDir, port: c.port, database: "mue_template", max: 1 });
     await migrate(sql);
     await sql.end();
+    return { cluster: c, stop };
+  } catch (e) {
+    stop();
+    throw e;
+  }
+}
+
+async function cluster(): Promise<Cluster> {
+  clusterP ??= (async () => {
+    // `<port>:<dir>` of a cluster scripts/test.ts made, and stops: its files take turns on it.
+    const [, port, dir] = /^(\d+):(.+)$/.exec(process.env["MUE_TEST_CLUSTER"] ?? "") ?? [];
+    const { cluster: c, stop } = dir ? { cluster: await startCluster(dir, Number(port), { throwaway: true }), stop: () => {} } : await newTestCluster();
     // bun test fires no exit events: test/setup.ts calls stopTestCluster() from a global afterAll.
     stopCluster = () => {
-      Bun.spawnSync(["pg_ctl", "-D", `${dir}/data`, "-m", "immediate", "stop"]);
-      Bun.spawnSync(["rm", "-rf", dir, ...dataDirs]);
+      stop();
+      Bun.spawnSync(["rm", "-rf", ...dataDirs]);
     };
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => {
       stopCluster?.();
@@ -73,9 +91,12 @@ function withoutStarters(files: Files): Files {
 
 export async function testEnv(owner = "ada", opts: { starters?: boolean } = {}): Promise<TestEnv> {
   const c = await cluster();
-  const db = `mue_t${process.pid}_${n++}`;
+  const db = `mue_t${process.pid}_${RUN}_${n++}`;
   await ensureDatabase(c, db, "mue_template");
   const sql = connect({ host: c.socketDir, port: c.port, database: db, max: 24 });
+  // On a busy machine calls that race for one row can wait past the server's 2 s. A real deadlock is still reported
+  // after 1 s. Both are set before the first connection: a lock wait counts towards the statement timeout too.
+  Object.assign(sql.options.connection, { lock_timeout: 20_000, statement_timeout: 25_000 });
   const tsql = connectTelemetry({ host: c.socketDir, port: c.port, database: db });
   const dataDir = mkdtempSync(`${tmpdir()}/mue-data-`);
   dataDirs.push(dataDir);

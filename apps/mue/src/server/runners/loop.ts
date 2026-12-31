@@ -6,7 +6,7 @@ import type { Actor } from "../../domain/access.ts";
 import { canonical, hostedOn, type Runner, type Snapshot } from "../../domain/config.ts";
 import type { FileMeta } from "../../domain/files.ts";
 import { newId, randomToken, sha256 } from "../../domain/ids.ts";
-import { fenceUntrusted } from "../../domain/prompt.ts";
+import { fenceUntrusted } from "../../domain/fence.ts";
 import { Problem } from "../../domain/problem.ts";
 import { active } from "../config.ts";
 import type { Ctx } from "../context.ts";
@@ -144,6 +144,23 @@ export const workPreamble = (server: string, handle: string, threadId: string, c
     "- An earlier run on this thread may have left its work on this computer: look before you start over. The computer is deleted once the thread is finished, or has waited for a week, so push or post what must last.",
     "",
   ]),
+].join("\n");
+
+/**
+ * What the agent of a step whose environment has a `prepare.sh` (ADR 0029) is told before its prompt, for each claim: no
+ * wrapper of Mue's is there to run it. Asked, not enforced. The script is read with `mue`, at the claim's own revision.
+ */
+export const prepareNote = (environment: string, rev: string): string => [
+  `Before you start the step, and after the line above: prepare this computer. Environment \`${environment}\` has a \`prepare.sh\` that runs before each claim, also when an earlier claim ran it. Run it from the root of the repository you work in:`,
+  "",
+  "```sh",
+  `d=$(mktemp -d) && : > "$d/env" && mue config-show environments/${environment}/prepare.sh --rev ${rev} > "$d/prepare.sh" && MUE_ENV_FILE="$d/env" MUE_SCRATCH_DIR="$d" TMPDIR="$d" timeout 900 bash "$d/prepare.sh"; echo "prepare.sh: exit $?; variables: $d/env"`,
+  "```",
+  "",
+  "- Exit 0: it worked. If the variables file is not empty, load it with `set -a; . <that file>; set +a` in each command that needs them. Then do the step.",
+  "- Any other exit: it failed, or took over 15 minutes. Do not do the step without it. Post the end of what it printed with `mue reply`, leaving out anything secret, then take the exit that asks for help.",
+  "",
+  "",
 ].join("\n");
 
 const whatOf = (asks: { what: string }[]) => asks.map((x) => x.what).filter(Boolean).join("; ") || "something";
@@ -492,9 +509,10 @@ export class RunnerLoop {
     const handle = snap.members.get(h.member_id)?.handle ?? h.member_id;
     const code = randomToken(16);
     const installs = r.adapter === "devin";
-    const full = `${kind === "lead" ? preamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, installs) : workPreamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, false, installs)}\n${o.prompt}${filesNote(o.files, untrusted)}`;
+    const prepare = o.prepare !== undefined && o.run.environment !== undefined ? prepareNote(o.run.environment, o.thread.config_rev) : "";
+    const full = `${kind === "lead" ? preamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, installs) : workPreamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, false, installs)}\n${prepare}${o.prompt}${filesNote(o.files, untrusted)}`;
     const next = (text: string, files: FileMeta[] | undefined) => (kind === "lead" ? `${wakeLine(ctx.publicUrl, o.claim_id, code)}\n\n${text}${filesNote(files)}`
-      : `${workPreamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, true)}\n${text}${filesNote(files, untrusted)}`);
+      : `${workPreamble(ctx.publicUrl, handle, o.thread.id, o.claim_id, code, true)}\n${prepare}${text}${filesNote(files, untrusted)}`);
     await tx(ctx.sql, async (t) => {
       await t`update claims set redeem_hash = ${sha256(code)} where id = ${o.claim_id}`;
       const [row] = await t<SessionRow[]>`select * from runner_sessions where thread_id = ${o.thread.id} and ended_at is null for update`;

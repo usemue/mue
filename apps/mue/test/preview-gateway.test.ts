@@ -10,6 +10,8 @@ import { bunTooOld, gatewayPort, PREVIEW_BUN, previewOf, previewOrigin } from ".
 import { tunnelTo } from "../src/host/tunnel.ts";
 import { createSession, issueTicketAs, revokeSession } from "../src/server/auth.ts";
 import { active, createDraft, mergeDraft } from "../src/server/config.ts";
+import { tx } from "../src/server/db.ts";
+import { emit, Tailer } from "../src/server/events.ts";
 import { buildApp } from "../src/server/http.ts";
 import * as people from "../src/server/people.ts";
 import { previewGateway, Tunnels } from "../src/server/preview-gateway.ts";
@@ -57,6 +59,8 @@ const wrappers: ReturnType<typeof tunnelTo>[] = [];
 /** Holds the app's `/half` answer open: it never settles. */
 const held = new Promise<void>(() => {});
 /** What each wrapper runs. */
+/** Shorter than live: an ended connection is kept for 0.5 s, not 5. */
+const WAITS = { linger: 1_000, close: 500 };
 const runs: Record<string, Set<string>> = { bot: new Set(), bot2: new Set() };
 
 beforeAll(async () => {
@@ -77,7 +81,7 @@ beforeAll(async () => {
   const snap = await active(env.ctx);
   for (const m of ["ada", "own", "opr", "rdr", "out", "out2", "bot", "bot2"]) ids[m] = snap.byHandle.get(m)!;
   env.ctx.previewDomain = "preview.localhost";
-  gate = await previewGateway(env.ctx, tunnels, { port: 0, recheck: 200, stall: 4_000, bun: PREVIEW_BUN });
+  gate = await previewGateway(env.ctx, tunnels, { port: 0, recheck: 200, stall: 4_000, waits: WAITS, bun: PREVIEW_BUN });
   const { upgradeWebSocket, websocket } = createBunWebSocket();
   const routes = buildApp(env.ctx, { upgradeWebSocket, tunnels });
   mue = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: routes.fetch, websocket });
@@ -211,9 +215,9 @@ type P = Awaited<ReturnType<typeof preview>>;
 const visit = (p: P, path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
   fetch(`http://127.0.0.1:${gate.port}${path}`, { redirect: "manual", decompress: false, ...init, headers: { host: p.host, ...init.headers } } as RequestInit);
 /** The same, as the bytes that came until the connection closed. */
-const raw = (p: P, path: string, cookie: string) => new Promise<string>((done) => {
+const raw = (p: P, path: string, cookie: string, port = gate.port) => new Promise<string>((done) => {
   let s = "";
-  const c = connect(gate.port, "127.0.0.1", () => c.write(`GET ${path} HTTP/1.1\r\nHost: ${p.host}\r\nCookie: ${cookie}\r\nConnection: close\r\n\r\n`));
+  const c = connect(port, "127.0.0.1", () => c.write(`GET ${path} HTTP/1.1\r\nHost: ${p.host}\r\nCookie: ${cookie}\r\nConnection: close\r\n\r\n`));
   c.on("data", (b) => void (s += b.toString("latin1"))).on("error", () => {}).on("close", () => done(s));
 });
 const session = (who: string) => createSession(env.ctx, ids[who]!, "browser");
@@ -502,7 +506,7 @@ describe("neither side is kept in memory for the other", () => {
     const p = await preview();
     const { cookie } = await signedIn(p);
     const v = stalled(p, "GET /big", cookie);
-    await Bun.sleep(6_500); // longer than an ended connection is kept
+    await Bun.sleep(WAITS.close * 3); // longer than an ended connection is kept
     v.c.on("data", (b: Buffer) => void (v.got += b.length)).resume();
     await until(() => v.closed, "the rest of the answer");
     expect(v.got).toBeGreaterThan(3_000_000);
@@ -512,7 +516,7 @@ describe("neither side is kept in memory for the other", () => {
     let sent = 0;
     let waiting = 0;
     const server = createServer(async (c) => {
-      const viewer = new Viewer(c);
+      const viewer = new Viewer(c, WAITS);
       const piece = new Uint8Array(64_000).fill(97);
       // More than the kernel takes: the last piece waits here, and the answer ends while it does.
       while (!c.writableLength) {
@@ -530,7 +534,7 @@ describe("neither side is kept in memory for the other", () => {
     c.on("error", () => {}).on("close", () => (v.closed = true));
     try {
       await until(() => waiting > 0, "the answer to end with bytes waiting");
-      await Bun.sleep(6_500); // longer than an ended connection is kept once its last byte is out
+      await Bun.sleep(WAITS.close * 3); // longer than an ended connection is kept once its last byte is out
       c.on("data", (b: Buffer) => void (v.got += b.length)).resume();
       await until(() => v.closed, "the rest of the answer");
       expect(v.got).toBe(sent);
@@ -670,6 +674,26 @@ describe("the listener", () => {
     expect(said).toMatch(/^HTTP\/1\.1 404 [^]*no preview at this address/);
   });
 
+  test("a viewer that never closes its side is let go soon after its answer", async () => {
+    let gone = false;
+    const server = createServer((c) => {
+      c.on("close", () => void (gone = true));
+      const viewer = new Viewer(c, { linger: 50, close: 50 });
+      viewer.done();
+      void viewer.write(Buffer.from("no"));
+      viewer.end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const c = connect({ port: (server.address() as { port: number }).port, host: "127.0.0.1", allowHalfOpen: true });
+    c.on("data", () => {}).on("error", () => {});
+    try {
+      await until(() => gone, "the connection to be dropped");
+    } finally {
+      c.destroy();
+      server.close();
+    }
+  });
+
   test("one that sends on and on after its request is cut off, though the app has not answered", async () => {
     const p = await preview();
     rudes.add(p.id);
@@ -751,11 +775,41 @@ describe("access is asked again", () => {
       gone("untrusted", (p) => env.sql`update threads set trust = 'untrusted' where id = ${p.thread}`),
       gone("untrusted, for an operator", (p) => env.sql`update threads set trust = 'untrusted' where id = ${p.thread}`, "opr"),
       gone("signed out of Mue", async (_p, v) => revokeSession(env.ctx, (await env.sql<{ id: string }[]>`select id from sessions where token_hash = ${new Bun.CryptoHasher("sha256").update(v.token).digest("hex")}`)[0]!.id)),
+      gone("its provider sign-in ran out", (_p, v) => env.sql`update sessions set reauth_at = now() where token_hash = ${new Bun.CryptoHasher("sha256").update(v.token).digest("hex")}`),
       gone("ended", (p) => w.threadVerb(env.ctx, ada, p.thread, "cancel")),
       gone("ran out", (p) => env.sql`update preview_viewers set expires_at = now() where preview_id = ${p.id}`),
       gone("suspended", () => people.suspend(env.ctx, ada, "out2", true), "out2"),
     ]);
   }, 20_000);
+
+  test("a suspension, or a sign-in account its provider refuses, closes what its member has open at once, not at the next look", async () => {
+    const tailer = new Tailer(env.sql, 20);
+    await tailer.start();
+    const second = await previewGateway({ ...env.ctx }, tunnels, { port: 0, tailer, recheck: 600_000, waits: WAITS, bun: PREVIEW_BUN });
+    try {
+      const p = await preview();
+      const open = async (who: string) => {
+        const v = { over: false };
+        void raw(p, "/half", (await signedIn(p, who)).cookie, second.port).then(() => (v.over = true));
+        return v;
+      };
+      const [opr, own] = [await open("opr"), await open("own")];
+      await until(() => reached.filter((r) => r.path === "/half").length === 2, "the app to be asked");
+      await people.suspend(env.ctx, ada, "opr", true);
+      await until(() => opr.over, "the open connection to end");
+      expect(own.over).toBe(false);
+      // As a check of its account does (`sso-check.ts`).
+      await tx(env.sql, async (t) => {
+        await t`update sessions set revoked_at = now() where member_id = ${ids["own"]!} and id in (select session_id from preview_viewers where preview_id = ${p.id})`;
+        await emit(t, { kind: "identity.refused", payload: { member_id: ids["own"]! } });
+      });
+      await until(() => own.over, "the other open connection to end");
+    } finally {
+      second.stop();
+      tailer.stop();
+      await people.suspend(env.ctx, ada, "opr", false);
+    }
+  });
 
   test("use is recorded, and a message on an open socket is not use", async () => {
     const p = await preview();

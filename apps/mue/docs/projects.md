@@ -81,9 +81,9 @@ A project starts from a **goal and a lead** ([ADR 0009](adr/0009-project-leads.m
   parent are under "More options". The CLI does the same: `mue projects`, `mue project`, `mue thread <lead thread>`,
   `mue lead`, `mue lead-wake`, `mue lead-templates`, `mue members`, `mue project-new`.
 
-### Several parents: deploying, and going back
+### Several parents: deploying
 
-**Deploying.** Migration `0060_project_parents.sql` replaces the column `projects.parent_slug` with the list
+Migration `0060_project_parents.sql` replaces the column `projects.parent_slug` with the list
 `parent_slugs`, so a server from before it cannot run on that database: project pages, project edits and digests fail,
 while threads and leads' wakes go on.
 
@@ -93,34 +93,7 @@ while threads and leads' wakes go on.
 4. Upgrade the CLI (`mue upgrade`; wrappers do it themselves). Only then name several parents, or `departments:` on a kind.
 
 If your deployment puts the previous release back by itself when the new one fails its health check, that release
-answers, but on a database it cannot fully use: deploy a fixed build, or do steps 2 and 3 below and start it again.
-
-**Going back** to a server from before it. Nothing is lost: the lists stay in the database and in each `project.yaml`.
-
-1. While the new server still runs, find the projects whose file has a list, on the server's machine as its user. An
-   older server cannot read one, not even a list of one written by hand (`parent: [support]`), which the database does
-   not tell from plain text: it refuses to edit that project, and wakes its lead without its goal.
-
-   ```sh
-   git -C "${MUE_HOME:-$HOME/.mue}/repos/workspace" grep -nE "\bparent[\"']?[[:space:]]*:[[:space:]]*([^[:space:]a-z0-9\"']|\$)" HEAD -- 'projects/*/project.yaml'
-   ```
-
-   Give each one parent, for an instance its kind: `mue project-edit <slug> --parent <slug>`, which writes it as plain
-   text. Note what you took out. Run the command again: it should list no `parent:` key (text in a goal may match).
-2. Stop the server and back up the database.
-3. Run this against the database:
-
-```sql
-begin;
-alter table projects add column parent_slug text;
-update projects set parent_slug = parent_slugs[1];
-delete from schema_migrations where name = '0060_project_parents.sql';
-commit;
-```
-
-4. Start the older server.
-
-Starting the new server again migrates again. A project whose first parent did not change meanwhile keeps its list.
+answers, but on a database it cannot fully use: deploy a fixed build, or restore the backup.
 
 ## Swarms
 

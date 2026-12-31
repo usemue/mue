@@ -1,6 +1,7 @@
 // Edits to configuration YAML that keep comments and untouched keys, and the relative channel references the
 // hand-written files use. Pure: the server (channel moves) and the browser (channel edits) share them.
-import { parseDocument, type Document } from "yaml";
+import type { Document } from "yaml";
+import { parseDocument } from "./config-yaml.ts";
 
 export function edit(source: string, fn: (doc: Document) => void, format?: { lineWidth: number }): string {
   const doc = parseDocument(source);

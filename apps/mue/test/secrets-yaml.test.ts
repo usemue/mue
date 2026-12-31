@@ -38,8 +38,19 @@ test("an edit keeps comments, the other secrets and the keys the form does not s
   });
   expect(upsertSecret(FILE, "gh-token", was)).toBe(FILE);
   // Back to the default variable, no description and no grants: the keys go.
-  const bare = upsertSecret(text, "gh-token", { description: "", var: "GH_TOKEN", agent_visible: false, script_env: false, grants: { use: [], reveal: [], edit: [] } });
+  const bare = upsertSecret(text, "gh-token", { description: "", var: "GH_TOKEN", agent_visible: false, script_env: false, server: false, grants: { use: [], reveal: [], edit: [] } });
   expect(parse(bare)["gh-token"]).toEqual({ kind: "api_key", owner: "ada" });
+});
+
+test("a secret for Mue's own use says so, and stops saying so", () => {
+  const own = def({ var: "GOOGLE_OAUTH", description: "Google sign-in", server: true });
+  const text = upsertSecret("", "google-oauth", own);
+  expect(text).toBe("google-oauth:\n  description: Google sign-in\n  delivery: server\n");
+  expect(readSecret(text, "google-oauth")).toEqual(own);
+  expect(parse(upsertSecret(text, "google-oauth", { ...own, server: false }))).toEqual({ "google-oauth": { description: "Google sign-in" } });
+  // Written out, the default stays as written.
+  const env = "x:\n  delivery: env\n";
+  expect(upsertSecret(env, "x", { ...readSecret(env, "x")!, description: "X" })).toBe(`${env}  description: X\n`);
 });
 
 test("adding a secret changes no other line", () => {

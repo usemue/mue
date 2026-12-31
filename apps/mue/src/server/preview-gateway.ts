@@ -6,9 +6,9 @@ import { createServer, type Socket } from "node:net";
 import { bunTooOld, previewOf, previewOrigin, VIEWER_S } from "../domain/previews.ts";
 import { Tunnel, type Stream, type Wire } from "../domain/tunnel.ts";
 import type { Ctx } from "./context.ts";
-import type { Tailer } from "./events.ts";
+import { cutsSessions, type Tailer } from "./events.ts";
 import { redeemTicket, usedPreview, viewing } from "./previews.ts";
-import { Viewer } from "./preview-viewer.ts";
+import { Viewer, type VIEWER_WAITS } from "./preview-viewer.ts";
 import { chunk, head, LAST_CHUNK, readAnswer, readRequest, type Answer, type ViewerRequest } from "./preview-wire.ts";
 
 /** Open viewer connections are checked again this often (a request is checked when it comes). */
@@ -114,7 +114,7 @@ function toViewer(a: Answer, port: number): [string, string][] {
 }
 
 /** Rejects when it cannot listen, or on too old a Bun (`bun`: this one, unless a test says otherwise), and then leaves nothing running. */
-export async function previewGateway(ctx: Ctx, tunnels: Tunnels, o: { port: number; tailer?: Tailer; recheck?: number; stall?: number; head?: number; idle?: number; bun?: string }) {
+export async function previewGateway(ctx: Ctx, tunnels: Tunnels, o: { port: number; tailer?: Tailer; recheck?: number; stall?: number; head?: number; idle?: number; waits?: typeof VIEWER_WAITS; bun?: string }) {
   const old = bunTooOld(o.bun ?? Bun.version);
   if (old) throw new Error(old);
   const domain = ctx.previewDomain!;
@@ -267,7 +267,7 @@ export async function previewGateway(ctx: Ctx, tunnels: Tunnels, o: { port: numb
   const server = createServer({ noDelay: true, keepAlive: true, keepAliveInitialDelay: 30_000 }, (c) => {
     sockets.add(c);
     c.on("close", () => void sockets.delete(c));
-    void serve(new Viewer(c));
+    void serve(new Viewer(c, o.waits));
   });
   await new Promise<void>((up, no) => server.once("error", (e) => no(new Error(`the gateway cannot listen on ${o.port} (MUE_PREVIEW_PORT): ${e.message}`))).listen(o.port, "127.0.0.1", up));
   server.on("error", complain);
@@ -276,6 +276,8 @@ export async function previewGateway(ctx: Ctx, tunnels: Tunnels, o: { port: numb
   const timer = setInterval(() => void recheck().catch(complain), o.recheck ?? RECHECK_MS);
   timer.unref();
   const off = o.tailer?.subscribe((events) => {
+    // Of any preview: a member who is out, or whose sign-in account was unlinked or ended, may be looking at several.
+    if (events.some((e) => cutsSessions(e.kind))) return void recheck().catch(complain);
     const ids = new Set(events.filter((e) => e.kind.startsWith("preview.")).map((e) => String(e.payload?.["preview"])));
     if (ids.size) void recheck(ids).catch(complain);
   });

@@ -2,7 +2,7 @@ import { A, Route, Router, useLocation, useNavigate, type RouteSectionProps } fr
 import { createEffect, createMemo, createSignal, ErrorBoundary, For, lazy, on, onCleanup, onMount, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { online, reportError, startLive, track } from "./api.ts";
-import { PasskeySignIn } from "./passkeys.tsx";
+import { SignIn, TerminalSignIn } from "./sign-in.tsx";
 import { Icon } from "./icons.tsx";
 import { useDraftNavigationGuard } from "./unsaved.ts";
 import { channels, conversation, failedCount, inboxCount, me, type ChannelRow } from "./store.ts";
@@ -44,6 +44,11 @@ if (window.visualViewport) {
   vv.addEventListener("resize", set);
   set();
 }
+
+/** Mue's butterfly, the same mark as the favicon: one wing for people, one for agents. */
+const Logo = (props: { class?: string }) => (
+  <svg class={`logo ${props.class ?? ""}`} viewBox="0 0 32 32" aria-hidden="true"><path d="M16 15 C 12 6, 4 4, 3.5 10 C 3 15, 9 17, 15.5 16.5 C 9 18, 5 24, 9 27 C 12.5 29.5, 15 22, 16 17.5 Z"/><path d="M16 15 C 20 6, 28 4, 28.5 10 C 29 15, 23 17, 16.5 16.5 C 23 18, 27 24, 23 27 C 19.5 29.5, 17 22, 16 17.5 Z"/></svg>
+);
 
 function Sidebar(props: { onNavigate: () => void; onClose: () => void; mobile: boolean; open: boolean; rail: boolean; onToggleRail: () => void; ref: (el: HTMLElement) => void }) {
   const loc = useLocation();
@@ -122,7 +127,7 @@ function Sidebar(props: { onNavigate: () => void; onClose: () => void; mobile: b
   );
   return (
     <nav id="workspace-navigation" ref={props.ref} class="sidebar" aria-label="Workspace navigation" role={props.mobile && props.open ? "dialog" : undefined} aria-modal={props.mobile && props.open ? true : undefined} inert={props.mobile && !props.open}>
-      <div class="brand"><span class="logo" aria-hidden="true">m</span><span class="side-name brand-name">{me()?.installation ?? "Mue"}</span><Show when={!online()}><span class="muted small" role="status">Offline</span></Show><button class="btn icon-btn drawer-close" onClick={props.onClose} aria-label="Close navigation"><Icon name="close" /></button><button class="rail-toggle" onClick={props.onToggleRail} aria-label={props.rail ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!props.rail} title={props.rail ? "Expand sidebar" : "Collapse sidebar"}><Icon name="chevron" /></button></div>
+      <div class="brand"><Logo /><span class="side-name brand-name">{me()?.installation ?? "Mue"}</span><Show when={!online()}><span class="muted small" role="status">Offline</span></Show><button class="btn icon-btn drawer-close" onClick={props.onClose} aria-label="Close navigation"><Icon name="close" /></button><button class="rail-toggle" onClick={props.onToggleRail} aria-label={props.rail ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!props.rail} title={props.rail ? "Expand sidebar" : "Collapse sidebar"}><Icon name="chevron" /></button></div>
       <div ref={navigationBody} class="side-navigation">
       <div class="side-links">
       <A href="/" end class="side-row strong" onClick={props.onNavigate} aria-label={(inboxCount() ?? 0) > 0 ? `Needs me: ${inboxCount()} awaiting a response` : "Needs me"} title="Decisions and reviews awaiting a response"><Icon name="inbox" /><span class="side-label">Needs me</span><Show when={(inboxCount() ?? 0) > 0}><span class="badge">{inboxCount()}</span></Show></A>
@@ -274,13 +279,13 @@ function Shell(props: RouteSectionProps) {
   onCleanup(() => document.removeEventListener("keydown", key));
   return (
     <Show when={me.state !== "unresolved" && me.state !== "pending"} fallback={<div class="center muted">Loading…</div>}>
-      <Show when={me.latest} fallback={<div class="center sign-in"><span class="logo" aria-hidden="true">m</span><h1>Welcome to Mue</h1><p class="muted">Your people, agents and work, together.</p><PasskeySignIn /><p><a href="/install">Install the Mue CLI</a></p><p class="muted small">New here? Ask your workspace administrator for a sign-in link.</p><details class="small"><summary>Administrator sign-in help</summary><p>On the server, run <code>mue-server admin login-url &lt;handle&gt;</code>, or use <code>mue ticket login &lt;handle&gt;</code>.</p></details></div>}>
+      <Show when={me.latest} fallback={<div class="center sign-in"><Logo /><h1>Welcome to Mue</h1><p class="muted">Your people, agents and work, together.</p><SignIn /><p><a href="/install">Install the Mue CLI</a></p><p class="muted small">New here? Ask your workspace administrator for a sign-in link.</p><details class="small"><summary>Administrator sign-in help</summary><p>On the server, run <code>mue-server admin login-url &lt;handle&gt;</code>, or use <code>mue ticket login &lt;handle&gt;</code>.</p></details></div>}>
         <div class={`app ${open() ? "drawer-open" : ""} ${rail() ? "rail" : ""}`}>
           <a class="skip-link" href="#main-content" onClick={skipNavigation}>Skip to content</a>
           <Sidebar ref={(el) => { sidebar = el; }} onNavigate={navigate} onClose={close} mobile={mobile()} open={open()} rail={rail()} onToggleRail={toggleRail} />
           <button class="scrim" tabIndex={-1} onClick={close} aria-label="Close navigation" aria-hidden="true" />
           <main id="main-content" ref={main} class="main" tabIndex={-1} inert={mobile() && open()} onFocusIn={revealFocusedControl}>
-            <header class="mobile-header"><button ref={menuButton} class="menu-btn" onClick={() => setOpen(true)} aria-label={`Open ${me()?.installation ?? "Mue"} workspace navigation`} aria-expanded={open()} aria-controls="workspace-navigation"><Icon name="menu" /><Show when={!backChannel() && !loc.pathname.startsWith("/c/")}><span class="logo header-logo" aria-hidden="true">m</span></Show></button><Show when={backChannel()}>{(channel) => <A href={`/c/${channel()}`} class="header-back" aria-label={`Back to #${channel()}`}><Icon name="chevron" /><Icon name="hash" /><span>{channel()}</span></A>}</Show><div id="mobile-page-context" class="mobile-page-context" /><div class="header-actions"><div id="mobile-page-actions" /><A href="/" class="btn ghost icon-btn mobile-attention" aria-label={(inboxCount() ?? 0) > 0 ? `Needs me: ${inboxCount()} awaiting a response` : "Needs me: no responses needed"} title="Decisions and reviews awaiting a response"><Icon name="inbox" /><Show when={(inboxCount() ?? 0) > 0}><span class="badge" aria-hidden="true">{inboxCount()}</span></Show></A><A href="/search" class="btn ghost icon-btn" aria-label="Search"><Icon name="search" /></A></div></header>
+            <header class="mobile-header"><button ref={menuButton} class="menu-btn" onClick={() => setOpen(true)} aria-label={`Open ${me()?.installation ?? "Mue"} workspace navigation`} aria-expanded={open()} aria-controls="workspace-navigation"><Icon name="menu" /><Show when={!backChannel() && !loc.pathname.startsWith("/c/")}><Logo class="header-logo" /></Show></button><Show when={backChannel()}>{(channel) => <A href={`/c/${channel()}`} class="header-back" aria-label={`Back to #${channel()}`}><Icon name="chevron" /><Icon name="hash" /><span>{channel()}</span></A>}</Show><div id="mobile-page-context" class="mobile-page-context" /><div class="header-actions"><div id="mobile-page-actions" /><A href="/" class="btn ghost icon-btn mobile-attention" aria-label={(inboxCount() ?? 0) > 0 ? `Needs me: ${inboxCount()} awaiting a response` : "Needs me: no responses needed"} title="Decisions and reviews awaiting a response"><Icon name="inbox" /><Show when={(inboxCount() ?? 0) > 0}><span class="badge" aria-hidden="true">{inboxCount()}</span></Show></A><A href="/search" class="btn ghost icon-btn" aria-label="Search"><Icon name="search" /></A></div></header>
             <DocsUnsaved />
             {props.children}
           </main>
@@ -294,7 +299,7 @@ startLive();
 
 render(
   () => (
-    <ErrorBoundary fallback={(err) => { reportError(err); return <div class="center sign-in"><span class="logo" aria-hidden="true">m</span><h1>This page couldn’t load</h1><p class="muted">Please try again. If this keeps happening, check your connection or contact your workspace administrator.</p><button class="btn primary" onClick={() => location.reload()}>Reload page</button></div>; }}>
+    <ErrorBoundary fallback={(err) => { reportError(err); return <div class="center sign-in"><Logo /><h1>This page couldn’t load</h1><p class="muted">Please try again. If this keeps happening, check your connection or contact your workspace administrator.</p><button class="btn primary" onClick={() => location.reload()}>Reload page</button></div>; }}>
     <Router root={Shell}>
       <Route path="/" component={InboxPage} />
       <Route path="/queue" component={QueuePage} />
@@ -321,6 +326,7 @@ render(
       <Route path="/link" component={LinkPage} />
       <Route path="/agent" component={AgentPage} />
       <Route path="/agent/connect" component={AgentConnectPage} />
+      <Route path="/login/terminal" component={TerminalSignIn} />
       <Route path="/previews/:id" component={OpenPreview} />
       <Route path="/c/*path" component={ChannelPage} />
       <Route path="/t/:id" component={ThreadPage} />

@@ -2,14 +2,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { parse } from "yaml";
 import type { Actor } from "../src/domain/access.ts";
 import { newId, sha256 } from "../src/domain/ids.ts";
 import type { Problem } from "../src/domain/problem.ts";
 import { reasonText, wordsOf } from "../src/domain/rolodex.ts";
-import { droppedContactAgents } from "../src/domain/run-adapters.ts";
 import { createSession } from "../src/server/auth.ts";
-import { active, createDraft as configDraft, dropContactAgents, mergeDraft } from "../src/server/config.ts";
+import { active, createDraft as configDraft, mergeDraft } from "../src/server/config.ts";
 import * as changes from "../src/server/contact-changes.ts";
 import * as contacts from "../src/server/contacts.ts";
 import * as email from "../src/server/email.ts";
@@ -384,7 +382,7 @@ describe("the configuration", () => {
     expect((await active(env.ctx)).contacts).toMatchObject({ agents: ["claude"], ignore: ["no-reply@*"] });
   });
 
-  test("names agents that exist, once; a member removed comes off it; an older server's configuration has none of it", async () => {
+  test("names agents that exist, once; a member removed comes off it", async () => {
     const said = (list: string) => configDraft(env.ctx, ada, { [TAGS]: `contacts:\n  agents: [${list}]\n` }, "bad").then(() => "ok", (e: Problem) => JSON.stringify(e.extra));
     expect(await said("bea")).toContain("'bea' is not an agent here");
     expect(await said("ghost")).toContain("'ghost' is not an agent here");
@@ -396,14 +394,6 @@ describe("the configuration", () => {
     await agents("claude", "tally");
     await people.remove(env.ctx, ada, "tally");
     expect((await active(env.ctx)).contacts).toMatchObject({ agents: ["claude"], ignore: ["no-reply@*"] });
-
-    expect(parse(droppedContactAgents({ [TAGS]: "contacts:\n  ignore: ['a@*'] # robots\n  agents: [claude]\n" })[TAGS]!)).toEqual({ contacts: { ignore: ["a@*"] } });
-    expect(droppedContactAgents({ [TAGS]: "contacts:\n  ignore: ['a@*']\n" })).toEqual({});
-    expect((await dropContactAgents(env.ctx)).revisions).toBeGreaterThan(1);
-    expect(await dropContactAgents(env.ctx)).toEqual({ revisions: 0 });
-    env.ctx.snapshots.clear();
-    expect((await active(env.ctx)).contacts).toMatchObject({ agents: [], ignore: ["no-reply@*"] });
-    await agents("claude");
   });
 });
 

@@ -203,13 +203,13 @@ export function parseRateLimits(header: string): Record<string, number> {
 }
 
 /** Seconds `category` must wait after an answer: its `X-Sentry-Rate-Limits` entry (or the one for all), else a 429's `Retry-After`; 0 for none. */
-export function backoffFor(res: Response, category: string): number {
+export function backoffFor(res: Response, category: string, now?: number): number {
   const h = res.headers.get("x-sentry-rate-limits");
   if (h) {
     const l = parseRateLimits(h);
     return Math.max(l[category] ?? 0, l[""] ?? 0);
   }
-  return res.status === 429 ? retryAfter(res.headers.get("retry-after")) : 0;
+  return res.status === 429 ? retryAfter(res.headers.get("retry-after"), now) : 0;
 }
 
 /** Where a project's envelopes go. */
@@ -226,14 +226,25 @@ export function leanRequest(dsn: Dsn, path: string, body: unknown): { url: strin
   };
 }
 
+/** One-shot timers, as the global ones. */
+export interface Timeouts {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export const globalTimeouts: Timeouts = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+};
+
 /** `p`, or false once `ms` pass. */
-export async function withTimeout(p: Promise<boolean>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), ms)));
+export async function withTimeout(p: Promise<boolean>, ms: number, timers = globalTimeouts): Promise<boolean> {
+  let timer: unknown;
+  const timeout = new Promise<boolean>((r) => (timer = timers.setTimeout(() => r(false), ms)));
   try {
     return await Promise.race([p, timeout]);
   } finally {
-    clearTimeout(timer);
+    timers.clearTimeout(timer);
   }
 }
 

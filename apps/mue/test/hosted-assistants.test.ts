@@ -15,7 +15,7 @@ import { agentGuide } from "../src/server/install.ts";
 import { why as whyThread } from "../src/server/ops.ts";
 import { myAgent, noticeOfflineOwnAgents, setMyAgentRun, setUpMyAgent } from "../src/server/own-agents.ts";
 import { suspend } from "../src/server/people.ts";
-import { dropBudgets, dropHostedAssistants, listRunners } from "../src/server/runners/admin.ts";
+import { listRunners } from "../src/server/runners/admin.ts";
 import { RunnerLoop } from "../src/server/runners/loop.ts";
 import { setSecret } from "../src/server/secrets.ts";
 import { needsMe } from "../src/server/views.ts";
@@ -542,32 +542,4 @@ test("mue agent-host asks, takes back with --cancel, and ends another's with --e
 test("the set-up guide names the way to a hosted one", () => {
   expect(agentGuide("http://m.test", { policy: "local_first" })).toContain("ask their\nMue administrator");
   expect(agentGuide("http://m.test", { policy: "local_first", hosted: {} })).toContain("http://m.test/agent");
-});
-
-describe("going back", () => {
-  const files = async () => (await env.sql<{ files: Record<string, string> }[]>`select files from config_revisions`).map((r) => r.files);
-  const own = async () => ({ hosted: (await env.sql`select 1 from own_agents where hosting is not null or run->>'adapter' = 'factory'`).length, asks: (await env.sql`select 1 from questions where action->>'type' = 'own_agent.host' and answered_at is null`).length });
-  test("drop-hosted-assistants takes every new key and value out of every stored revision, and leaves budgets", async () => {
-    await merge({ ...HOSTED("cloud", "{ max: unlimited }"), ...RUNNERS("  max_budget: unlimited\n  capacity: unlimited\n") });
-    await askForHosting(env.ctx, as("fay"));
-    await dropHostedAssistants(env.ctx);
-    for (const f of await files()) {
-      expect(f["ops/installation.yaml"]).not.toMatch(/hosted|policy: cloud/);
-      expect(f["ops/runners.yaml"] ?? "").not.toMatch(/unlimited/);
-      compile("cf_x", f);
-    }
-    expect((await files()).some((f) => f["ops/runners.yaml"]?.includes("max_budget: 1000000"))).toBe(true);
-    expect(await own()).toEqual({ hosted: 0, asks: 0 });
-    env.ctx.snapshots.clear();
-    env.snap = await active(env.ctx);
-  });
-  test("drop-runners --budgets takes them out too", async () => {
-    await merge({ ...HOSTED("cloud"), ...RUNNERS("  max_budget: unlimited\n  capacity: 50\n") });
-    await dropBudgets(env.ctx);
-    for (const f of await files()) {
-      expect(`${f["ops/installation.yaml"]}${f["ops/runners.yaml"] ?? ""}`).not.toMatch(/hosted|policy: cloud|max_budget|capacity: (unlimited|50)/);
-      compile("cf_x", f);
-    }
-    expect(await own()).toEqual({ hosted: 0, asks: 0 });
-  });
 });

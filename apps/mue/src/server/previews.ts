@@ -268,7 +268,7 @@ export async function viewing(ctx: Ctx, id: string, token: string): Promise<{ ho
     from preview_viewers v join (${LISTED(ctx.sql)}) x on x.id = v.preview_id
       join sessions s on s.id = v.session_id join members m on m.id = s.member_id
     where v.token_hash = ${sha256(token)} and v.preview_id = ${id} and v.expires_at > now() and x.state = 'live' and x.expires_at > now()
-      and s.revoked_at is null and s.expires_at > now() and m.disabled_at is null`;
+      and s.revoked_at is null and s.expires_at > now() and (s.reauth_at is null or s.reauth_at > now()) and m.disabled_at is null`;
   if (!p || p.port === null || !opens(await active(ctx), { memberId: p.viewer_id, sessionKind: p.viewer_kind }, p)) return null;
   return { hostId: p.host_id, port: p.port, stale: Date.now() - p.last_used_at.getTime() > USED_MS };
 }

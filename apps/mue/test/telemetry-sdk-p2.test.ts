@@ -15,7 +15,7 @@ import { contactHash, feedbackFromItem } from "../src/telemetry/feedback.ts";
 import { parseMetricsBatch } from "../src/telemetry/metrics.ts";
 import { CAPTURE_V1_PATH, parseCaptureV1 } from "../src/telemetry/posthog.ts";
 import { EMAIL, FILTERED } from "../src/telemetry/scrub.ts";
-import { analytics, init, metrics, routeTemplate, type AnalyticsOptions, type KeyValueStorage, type MetricsTimers } from "../src/sdk/telemetry.ts";
+import { analytics, init, metrics, routeTemplate, type AnalyticsOptions, type KeyValueStorage, type MetricsTimers, type Timeouts } from "../src/sdk/telemetry.ts";
 import type { GateProject } from "../src/telemetry/protocol.ts";
 import { newSecret } from "../src/telemetry/sign.ts";
 import { mueIngestMock } from "./mue-ingest-mock.ts";
@@ -73,6 +73,38 @@ const events = (f: ReturnType<typeof fake>): V1Event[] => batches(f).flatMap((b)
 const own = (e: V1Event) => Object.fromEntries(Object.entries(e.properties).filter(([k]) => !["$lib", "$release", "$environment"].includes(k) && !k.startsWith("$feature/")));
 /** An event's flags as the gate reads them. */
 const flagsOf = (e: V1Event) => Object.fromEntries(Object.entries(e.properties).filter(([k]) => k.startsWith("$feature/")).map(([k, v]) => [k.slice(9), v]));
+
+/** `now` and `timers` for a client whose time moves only in `advance`, however long the machine takes in between. */
+function manualClock() {
+  let t = 1_765_000_000_000;
+  let n = 0;
+  const due = new Map<number, { at: number; fn: () => void }>();
+  const timers: Timeouts = {
+    setTimeout(fn, ms) {
+      due.set(++n, { at: t + ms, fn });
+      return n;
+    },
+    clearTimeout: (h) => void due.delete(h as number),
+  };
+  return {
+    now: () => t,
+    timers,
+    /** `ms` later: what is under way settles first, and after each timer due by then, run at its own time. */
+    async advance(ms: number) {
+      const end = t + ms;
+      for (;;) {
+        // The fake transport answers from memory, so one turn of the event loop settles it.
+        await new Promise((r) => setImmediate(r));
+        const [next] = [...due].filter(([, d]) => d.at <= end).sort(([, a], [, b]) => a.at - b.at);
+        if (!next) break;
+        due.delete(next[0]);
+        t = next[1].at;
+        next[1].fn();
+      }
+      t = end;
+    },
+  };
+}
 
 /** A store like `localStorage`. */
 function memoryStorage(): KeyValueStorage & { data: Map<string, string> } {
@@ -206,18 +238,19 @@ describe("analytics: capture v1 (POST /i/v1/analytics/events)", () => {
 
   test("P4-17: without a flush, the timer reports it once the back-off ends, asking nothing before; a report that failed goes with the next event", async () => {
     const f = fake();
+    const { now, timers, advance } = manualClock();
     f.respond = limitedBy("0.1");
     // An interval of 0 must not spin while it waits.
-    const a = mk(f, { flushAt: 1, flushInterval: 0 });
+    const a = mk(f, { flushAt: 1, flushInterval: 0, now, timers });
     a.track("first");
-    await Bun.sleep(5);
+    await advance(5);
     a.track("in");
     f.respond = () => {
       throw new TypeError("fetch failed");
     };
-    await Bun.sleep(50);
+    await advance(50);
     expect(reported(f)).toEqual([]);
-    await Bun.sleep(100);
+    await advance(100);
     expect(reported(f)).toEqual([1]);
     f.respond = () => Response.json({});
     a.track("next");
@@ -230,10 +263,11 @@ describe("analytics: capture v1 (POST /i/v1/analytics/events)", () => {
   test("a report the gate answers with an error is kept, and a later flush() sends it", async () => {
     for (const status of [503, 429]) {
       const f = fake();
+      const { now, timers, advance } = manualClock();
       f.respond = limitedBy("0.05");
-      const a = mk(f, { flushAt: 1 });
+      const a = mk(f, { flushAt: 1, now, timers });
       a.track("first");
-      await Bun.sleep(5);
+      await advance(5);
       a.track("thrown");
       f.respond = () => new Response("", { status });
       expect(await a.flush()).toBe(false);
@@ -248,10 +282,11 @@ describe("analytics: capture v1 (POST /i/v1/analytics/events)", () => {
 
   test("P4-13: a flag exposure and an $identify tracked (or waiting) in a back-off are kept, and sent when it ends", async () => {
     const f = fake();
+    const { now, timers, advance } = manualClock();
     f.respond = withFlags(limitedBy("0.15"));
-    const a = mk(f, { flushAt: 1, flushInterval: 20 });
+    const a = mk(f, { flushAt: 1, flushInterval: 20, now, timers });
     a.track("first");
-    await Bun.sleep(5);
+    await advance(5);
     f.respond = withFlags(() => Response.json({}));
     a.identify("ann");
     expect([await a.flag("f"), await a.flag("g"), await a.flag("f")]).toEqual([true, "b", true]);
@@ -259,7 +294,7 @@ describe("analytics: capture v1 (POST /i/v1/analytics/events)", () => {
     // Kept, not sent: this flush is false, and holds nothing back for the next.
     expect(await a.flush()).toBe(false);
     expect(events(f).map((e) => e.event)).toEqual(["first"]);
-    await Bun.sleep(200);
+    await advance(200);
     expect(events(f).map((e) => [e.event, e.distinct_id, e.properties["$feature_flag"]])).toEqual([
       ["first", events(f)[0]!.distinct_id, undefined], ["$identify", "ann", undefined], ["$feature_flag_called", "ann", "f"], ["$feature_flag_called", "ann", "g"],
     ]);
@@ -409,6 +444,13 @@ describe("identify", () => {
     const b = mk(fake(), { storage: store });
     expect(b.distinctId()).toBe("user-42");
     expect(store.data.get("mue_anon_id")).toBe(anon);
+    // An anonymous id with a digit run the scrubber's card rule takes (about one UUID in 450) is still sent whole.
+    const g = fake();
+    const card = "24165280-6597-4774-89df-99a48cd61999";
+    const d = mk(g, { storage: { getItem: (k) => (k === "mue_anon_id" ? card : null), setItem: () => undefined } });
+    d.identify("user-42", { note: card });
+    await d.flush();
+    expect(own(events(g)[0]!)).toEqual({ $anon_distinct_id: card, $set: { note: `${FILTERED}df-99a48cd61999` } });
     // No store: a random anonymous id, kept for the client's lifetime.
     const c = mk(fake());
     expect(c.distinctId()).toBe(c.distinctId());

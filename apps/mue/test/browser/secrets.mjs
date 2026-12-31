@@ -295,8 +295,9 @@ async function runAdmin(browser, width) {
   const opane = page.getByRole("region", { name: `Secret: ${o}` });
   await leave();
   const link = page.getByRole("navigation", { name: "Secrets", exact: true }).getByRole("link", { name: new RegExp(o) });
-  await link.waitFor({ timeout: 10000 });
-  check("a value with no definition is listed as such", (await link.innerText()).includes("Not defined") && (await orphan()).defined === false);
+  // It is listed as defined, then as set, before the merge that undefines it arrives.
+  const notDefined = await link.filter({ hasText: "Not defined" }).waitFor({ timeout: 10000 }).then(() => true, () => false);
+  check("a value with no definition is listed as such", notDefined && (await orphan()).defined === false);
   await link.click();
   await opane.getByRole("group", { name: `Stored value of ${o}` }).waitFor({ timeout: 10000 });
   check("its pane only clears it", (await opane.locator(".secret-set, .secret-reveal, .secret-actions").count()) === 0 && (await leaks(s, left)).length === 0);
@@ -360,7 +361,7 @@ async function runConnections(browser, width) {
   const n = nameFor(width), db = `${P}-db${width}`;
   await applyConfig({ [`databases/${db}.yaml`]: `engine: postgres\nconnection: { host: 127.0.0.1, database: none, admin_user: mue, admin_secret: ${n} }\nroles:\n  read: { access: read, members: [member:${BOSS}] }\n` }, `secrets browser check ${P}: ${db}`);
   try {
-    for (const [who, words] of [[BOSS, `Connections that use it can stop working: database ${db}.`], [KEEPER, "If a database, email or Slack connection uses it"]]) {
+    for (const [who, words] of [[BOSS, `Connections that use it can stop working: database ${db}.`], [KEEPER, "If a database, email, Slack or sign-in connection uses it"]]) {
       const ctx = await signIn(browser, who, width);
       const s = await open(ctx, `?secret=${n}`);
       s.dismiss = true;

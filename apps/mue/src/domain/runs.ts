@@ -63,8 +63,12 @@ export interface Run {
   worktree: boolean;
   runtime_mode?: string;
   options: RunOptions;
-  /** The cloud environment, by its name in `ops/runners.yaml`; absent: the runner's own. */
+  /** What is installed on its machine: an environment (ADR 0029), or on a cloud runner's own run a name in `ops/runners.yaml`; absent: any, or the runner's own. */
   environment?: string;
+  /** The channel's run is a wrapper's, so `environment` is the step's own: it stays whichever adapter a layer above names. */
+  environment_fixed?: true;
+  /** That environment has a `prepare.sh`, in the revision this run was read from (`compile`): it runs before each claim. */
+  prepares?: true;
   budget?: Budget;
 }
 
@@ -106,15 +110,17 @@ export function readRun(spec: RunSpec, at = "process.run"): { run: Run; problems
     if (!wholeAmount(b.max)) problems.push(`${at}.budget.max is a whole number above 0`);
     if (b.warn_at !== undefined && !(wholeAmount(b.warn_at) && b.warn_at < b.max)) problems.push(`${at}.budget.warn_at is a whole number above 0 and below max`);
   }
-  if (spec.environment !== undefined && def.home !== "server") problems.push(`${at}.environment names a cloud runner's (${SERVER_ADAPTERS.join(", ")}), so for adapter ${adapter} leave it out`);
   return {
     run: {
       adapter, provider: def.provider === "single" ? "default" : spec.provider ?? "", model: spec.model, effort: spec.effort ?? "default",
-      workspace: spec.workspace, worktree: spec.worktree ?? false, ...(spec.runtime_mode ? { runtime_mode: spec.runtime_mode } : {}), options, ...(spec.environment !== undefined ? { environment: spec.environment } : {}), ...(b ? { budget: b } : {}),
+      workspace: spec.workspace, worktree: spec.worktree ?? false, ...(spec.runtime_mode ? { runtime_mode: spec.runtime_mode } : {}), options, ...(spec.environment !== undefined ? { environment: spec.environment, ...(def.home === "server" ? {} : { environment_fixed: true as const }) } : {}), ...(b ? { budget: b } : {}),
     },
     problems,
   };
 }
+
+/** The environment (ADR 0029) this run's step needs, whoever runs it; not a cloud runner's own name for what its computers are made from. */
+export const stepEnvironment = (run: Run | null | undefined): string | undefined => (run?.environment_fixed ? run.environment : undefined);
 
 /** Options as asked for a run of this adapter, by the rules `process.run.options` follows; throws what is wrong with them. */
 export const readOptions = (adapter: AdapterKind, value: unknown): RunOptions => decode(ADAPTERS[adapter].options, value);
@@ -155,7 +161,7 @@ export interface EffectiveRun extends Run { key: string; layer: RunLayerName }
 /**
  * The run that is used, for work and for leads alike (ADR 0023): the channel's `run`, under `layers`, the strongest
  * first. A whole run stands on its own: nothing beneath it is read but what it cannot say (worktree, runtime_mode, a
- * workspace it leaves out, and the channel's `environment` and `budget` while the adapter stays the same). An effort goes with the model
+ * workspace it leaves out, an environment of the channel's step, and a cloud runner's `environment` and `budget` while the adapter stays the same). An effort goes with the model
  * beside it: another model without an effort of its own takes its default. So do the channel's `options`: they hold on
  * the channel's own model only, where the layer names none.
  */
@@ -164,7 +170,7 @@ export function effectiveRun(run: Run, layers: readonly RunLayer[] = []): Effect
   const whole = cut < 0 ? null : layers[cut]!.run!;
   const over = cut < 0 ? layers : layers.slice(0, cut);
   const { budget, environment, ...unlimited } = run;
-  const base: Run = !whole ? run : whole.adapter === run.adapter ? { ...run, ...whole } : { ...unlimited, ...whole };
+  const base: Run = !whole ? run : whole.adapter === run.adapter ? { ...run, ...whole } : { ...unlimited, ...(environment !== undefined && run.environment_fixed ? { environment } : {}), ...whole };
   const model = over.find((l) => l.model != null)?.model ?? base.model;
   const effort = over.find((l) => l.effort != null)?.effort ?? (model === base.model ? base.effort : "default");
   const own = base.adapter === run.adapter && base.provider === run.provider && base.model === run.model;

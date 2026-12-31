@@ -11,13 +11,15 @@ import { parse as parseYaml, stringify as toYaml } from "yaml";
 import { ApiError, Client } from "../cli/client.ts";
 import type { Offer } from "../server/work.ts";
 import type { TranscriptLevel } from "../schema/config.ts";
-import { fenceUntrusted } from "../domain/prompt.ts";
+import { fenceUntrusted } from "../domain/fence.ts";
+import { advertisedEnvironments, type AdvertisedEnvironment, environmentsText } from "../domain/environment-advert.ts";
 import { PAUSE_REASONS } from "../domain/swarm.ts";
 import { summaryOf } from "../domain/transcript.ts";
 import { diskName, filesSection, isModelImage, pickImages, withFiles, type FileMeta, type HeldFile } from "../domain/files.ts";
 import { T3, type T3Project, type T3Provider } from "./t3.ts";
 import { deltaFor, launchText, runHere } from "./launch.ts";
-import { previewHost, type PREVIEW_TIMING, type PreviewClaim } from "./previews.ts";
+import { type Preparing, type PrepareResult, signalGroup, startPrepare, withoutSecrets } from "./prepare.ts";
+import { bornAt, previewHost, type PREVIEW_TIMING, type PreviewClaim } from "./previews.ts";
 import { PREVIEW_CAP } from "../domain/previews.ts";
 import { SpendMeter, type Spend, type UsageRoots } from "./usage.ts";
 import { BUILD_TIME, VERSION } from "../version.ts";
@@ -38,6 +40,8 @@ export interface HostConf {
   scripts?: boolean;
   /** How many live previews (ADR 0022) run here at once, 2 unless set; 0 runs none. */
   previews?: number;
+  /** The environments (ADR 0029) this machine has what it takes for, by name: nothing is built or checked here. */
+  environments?: string[];
   /**
    * Enrolled with a worker class's token (ADR 0014): an ephemeral wrapper, which tells the server it is gone when it
    * stops (SIGTERM on scale-in), so its claims follow the channel's on_lost at once (held by default), and never upgrades
@@ -46,15 +50,35 @@ export interface HostConf {
   ephemeral?: boolean;
 }
 
+/** Written into an image built from an environment (ADR 0029), as `{ "name": "media", "hash": "…" }`. */
+const IMAGE_ENVIRONMENT = "/etc/mue/environment.json";
+
+/** The environments this machine has: those `host.yaml` declares, and the one its image was built from, with its hash. What cannot be read is said and left out. */
+export function environmentsHere(conf: Pick<HostConf, "environments">, file = IMAGE_ENVIRONMENT): AdvertisedEnvironment[] {
+  const declared = [conf.environments ?? []].flat().map((name) => ({ name }));
+  let built: unknown[] = [];
+  if (existsSync(file)) {
+    try {
+      built = [JSON.parse(readFileSync(file, "utf8"))];
+      if (!advertisedEnvironments(built)[0]?.hash) throw new Error("it needs a name and a hash");
+    } catch (e) {
+      built = [];
+      log(`warning: ${file} left out: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  for (const d of declared) if (!advertisedEnvironments([d]).length) log(`warning: host.yaml environments: '${d.name}' cannot be an environment's name; left out`);
+  return advertisedEnvironments([...declared, ...built]);
+}
+
 /**
  * What this agent can run, read from T3 Code: each repository project is a workspace (by title),
  * each ready provider's model a run, unless the provider can't run at this agent's access level.
  * "default" leaves the effort to T3, for channels that don't name one. `options` is what else the model takes.
  */
-export function advertFrom(projects: T3Project[], providers: T3Provider[], conf: Pick<HostConf, "runtime_mode" | "capacity" | "scripts" | "previews">) {
+export function advertFrom(projects: T3Project[], providers: T3Provider[], conf: Pick<HostConf, "runtime_mode" | "capacity" | "scripts" | "previews">, environments: AdvertisedEnvironment[] = []) {
   const runs = providers.filter((p) => !p.runtimeModes || p.runtimeModes.includes(conf.runtime_mode))
     .flatMap((p) => p.models.map((m) => ({ provider: p.id, model: m.slug, efforts: ["default", ...m.efforts], ...(m.options ? { options: m.options } : {}) })));
-  return { runs, workspaces: [...new Set(projects.map((p) => p.title))], capacity: conf.capacity, scripts: conf.scripts ?? false, runtime_mode: conf.runtime_mode, previews: conf.previews ?? PREVIEW_CAP };
+  return { runs, workspaces: [...new Set(projects.map((p) => p.title))], capacity: conf.capacity, scripts: conf.scripts ?? false, runtime_mode: conf.runtime_mode, previews: conf.previews ?? PREVIEW_CAP, ...(environments.length ? { environments, prepares: true } : {}) };
 }
 
 type Worktree = { repo: string; path: string; branch: string; base: string };
@@ -116,6 +140,8 @@ export interface Live {
   uncreated?: boolean;
   worktree?: Worktree;
   launching?: boolean;
+  /** Its environment's `prepare.sh` runs now, before the agent: its process, for a wrapper that starts again meanwhile. */
+  preparing?: { pid: number; born: string };
   startedAt?: number;
   sensitive?: boolean;
   /** The thread is untrusted: files that reach the model on it (follow-ups too) are flagged as data. */
@@ -145,7 +171,7 @@ export interface Live {
   /** The conversation's spend (ADR 0017): its log, and what heartbeats have reported (`usage_delta`). */
   spend?: Spend;
   /** An outcome not yet acknowledged by the server; retried every heartbeat. */
-  pending?: { outcome: string; error?: string; exit_code?: number; stderr_tail?: string; until?: string };
+  pending?: { outcome: string; error?: string; exit_code?: number; stderr_tail?: string; until?: string; /** Cut short while `prepare.sh` ran: the server limits how often in a row. */ preparing?: true };
 }
 
 /**
@@ -412,7 +438,7 @@ export async function hostMain(args: string[]): Promise<void> {
       await setup(flag("server") ?? "http://localhost:7420");
       return;
     case "run":
-      await run();
+      await run(await stayOf(args.slice(1)));
       return;
     case "status": {
       const conf = loadConf();
@@ -425,7 +451,7 @@ export async function hostMain(args: string[]): Promise<void> {
       return;
     }
     default:
-      console.log("usage: mue host enrol --server <url> --ticket <ticket> | enrol --server <url> --class-token <token> [--name <name>] | connect --server <url> [--run <run>] [--workspace <name>] [--replace] | connect --server <url> --check | connect --wait [--no-service] | service install|status|remove | setup | run | status");
+      console.log("usage: mue host enrol --server <url> --ticket <ticket> | enrol --server <url> --class-token <token> [--name <name>] | connect --server <url> [--run <run>] [--workspace <name>] [--replace] | connect --server <url> --check | connect --wait [--no-service] | service install|status|remove | setup | run [--once] [--idle-timeout <5m>] | status");
   }
 }
 
@@ -512,8 +538,35 @@ async function setup(server: string): Promise<void> {
   console.log(`wrote ${CONFIG} and ${HOME}/bin/mue`);
 }
 
-async function run(): Promise<void> {
+/** How long an ephemeral wrapper stays (ADR 0014): until its session is about to end, or less. */
+export interface Stay {
+  /** It takes one claim, and steps aside once that is over. */
+  once?: boolean;
+  /** It steps aside after this long (ms) with nothing to do. */
+  idleTimeout?: number;
+}
+
+/** The flags of `mue host run`. Anything else is refused: ignored, a mistyped `--once` would leave a machine running for a week. */
+export async function stayOf(args: string[]): Promise<Stay> {
+  const refuse = (why: string) => new Error(`${why} (mue host run [--once] [--idle-timeout <5m>])`);
+  const stay: Stay = {};
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--once") stay.once = true;
+    else if (args[i] === "--idle-timeout") {
+      const { parseDuration } = await import("../domain/config.ts");
+      try {
+        stay.idleTimeout = parseDuration(args[++i] ?? "");
+      } catch {}
+      if (!stay.idleTimeout) throw refuse("--idle-timeout takes a duration, such as 90s, 5m or 1h");
+    } else throw refuse(`'${args[i]}' is not an option here`);
+  }
+  return stay;
+}
+
+async function run(stay: Stay): Promise<void> {
   const conf = loadConf();
+  // A permanent wrapper is its agent's machine: it keeps conversations for their answers, and nothing would start it again.
+  if (!conf.ephemeral && (stay.once || stay.idleTimeout)) throw new Error("--once and --idle-timeout are for a worker class's wrapper, enrolled with a class token: this one is permanent");
   const c = new Client(conf.server, readSecret("token"));
   const drain = new AbortController();
   // Set by `serve` as the drain begins (its abort listener runs inside `drain.abort()`): the scripts it ran, stopped
@@ -541,8 +594,8 @@ async function run(): Promise<void> {
   const t3 = new T3(conf.t3.url, readSecret("t3-token"));
   await renew();
   setInterval(() => void renew(), 12 * 3_600_000).unref();
-  const end = await serve({ conf, c, t3, home: HOME, signal: drain.signal, onStop: (p) => (scriptsStopped = p) });
-  // An ephemeral wrapper that stepped aside before its session ended exits 0; one whose session is gone exits 77
+  const end = await serve({ conf, c, t3, home: HOME, stay, signal: drain.signal, onStop: (p) => (scriptsStopped = p) });
+  // An ephemeral wrapper that stepped aside (before its session ended, or as `stay` says) exits 0; one whose session is gone exits 77
   // (EX_NOPERM). Either way its task is replaced by one that enrols afresh (ADR 0014).
   if (end === "recycled") process.exit(0);
   if (end === "lost") process.exit(77);
@@ -556,30 +609,39 @@ export type HostT3 = Pick<T3, "projects" | "providers" | "runState" | "transcrip
  * is not reached. A group already gone (or a platform without groups) falls back to the script alone.
  */
 function killGroup(p: { pid: number; kill: (sig?: NodeJS.Signals) => void }, sig: NodeJS.Signals = "SIGTERM"): void {
-  try {
-    process.kill(-p.pid, sig);
-  } catch {
-    p.kill(sig);
-  }
+  if (!signalGroup(p.pid, sig)) p.kill(sig);
 }
 
 /**
  * The wrapper's waits: heartbeat period, how long (and how often) a launch waits for its thread's previous run to go idle,
  * the pause after a failed offer poll, and, for an ephemeral wrapper, how long before its session ends it takes no new
- * offers (`recycleDrain`) and the latest it steps aside, whatever it still holds (`recycleMargin`).
+ * offers (`recycleDrain`) and the latest it steps aside, whatever it still holds (`recycleMargin`). `held`: how
+ * often a wrapper that takes no offers looks whether it may again. `prepare`: how long a `prepare.sh` may take, and then to stop (`prepareGrace`). `drainSecond`: a second of a drain's limits, shorter in tests.
  */
-const TIMING = { beat: 30_000, idlePoll: 1_000, idleWait: 60_000, retry: 10_000, recycleDrain: 2 * 3_600_000, recycleMargin: 10 * 60_000, quietSpend: 5 * 60_000 };
+const TIMING = { beat: 30_000, idlePoll: 1_000, idleWait: 60_000, retry: 10_000, recycleDrain: 2 * 3_600_000, recycleMargin: 10 * 60_000, quietSpend: 5 * 60_000, held: 5_000, drainSecond: 1_000, prepare: 15 * 60_000, prepareGrace: 5_000 };
 
 /**
  * A drain's limits (ADR 0010): a script gets `scriptGrace` after SIGTERM to stop what it started before its process
  * group is SIGKILLed, and the wrapper exits at most `exit` after the drain bye. Under systemd (90 s stop timeout) that is
  * more than a step script needs that gives its own checks 20 s to stop, then removes its run folder. An ephemeral wrapper fits ECS's default 30 s stop timeout.
  */
-function drainLimits(conf: Pick<HostConf, "ephemeral">): { scriptGrace: number; exit: number } {
-  return conf.ephemeral ? { scriptGrace: 5_000, exit: 20_000 } : { scriptGrace: 30_000, exit: 45_000 };
+function drainLimits(conf: Pick<HostConf, "ephemeral">, second = TIMING.drainSecond): { scriptGrace: number; exit: number } {
+  return conf.ephemeral ? { scriptGrace: 5 * second, exit: 20 * second } : { scriptGrace: 30 * second, exit: 45 * second };
 }
 
-/** Why `serve` stopped on its own: an ephemeral wrapper's session ended (`lost`), or it stepped aside before it did (`recycled`). */
+/** A `prepare.sh` that did not succeed, and the outcome its claim reports: stopped by Mue, the thread goes back to the queue without counting as a failed run. */
+class PrepareFailed extends Error {
+  readonly outcome: NonNullable<Live["pending"]>;
+  constructor(r: Exclude<PrepareResult, { ok: true }>) {
+    super(`prepare.sh ${r.stopped ? "was stopped: " : ""}${r.error}`);
+    this.outcome = r.stopped ? { outcome: "host_terminating", error: this.message, preparing: true } : { outcome: "run_failed", error: this.message, stderr_tail: r.log };
+  }
+}
+
+/** An offer left to lapse on purpose: its thread's last run here still winds down (`retirePrevious`). */
+class WindingDown extends Error {}
+
+/** Why `serve` stopped on its own: an ephemeral wrapper's session ended (`lost`), or it stepped aside with its goodbye said (`recycled`): before its session ended, or as its `stay` says. */
 export type ServeEnd = "lost" | "recycled";
 
 /**
@@ -721,16 +783,16 @@ function transcriptUploads({ home: HOME, c, t3 }: { home: string; c: Pick<Client
  */
 function claimFiles({ c, t3 }: { c: Pick<Client, "call"> & Partial<Pick<Client, "download">>; t3: Pick<HostT3, "persistImages"> }) {
   /** Env secrets for an agent claim, in a 0600 file inside its claim directory (removed with it). */
-  const secretsFile = async (o: Offer, dir: string): Promise<string | null> => {
-    if (!o.secrets.length) return null;
+  const secretsFile = async (o: Offer, dir: string): Promise<{ file: string | null; secrets: { var: string; value: string }[] }> => {
+    if (!o.secrets.length) return { file: null, secrets: [] };
     const r = await c.call("claims.secrets", { id: o.claim_id });
     if (r.refused.length) log(`secrets refused for ${o.thread.id}: ${r.refused.map((x: { name: string; reason: string }) => `${x.name} (${x.reason})`).join(", ")}`);
-    if (!r.secrets.length) return null;
+    if (!r.secrets.length) return { file: null, secrets: [] };
     const file = `${dir}/secrets.env`;
     // Literal single-quoted values: sourcing never expands $(…), backticks or $VARS.
     const quote = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`;
     writeFileSync(file, (r.secrets as { var: string; value: string }[]).map((s) => `${s.var}=${quote(s.value)}`).join("\n") + "\n", { mode: 0o600 });
-    return file;
+    return { file, secrets: r.secrets };
   };
 
   /**
@@ -782,7 +844,7 @@ function claimFiles({ c, t3 }: { c: Pick<Client, "call"> & Partial<Pick<Client, 
  * T3 runs keep going, running scripts are stopped and reported `wrapper_restarted`, and `onStop` gets the promise
  * that settles once they are). `run` wires it to the real Mue server and T3 Code.
  */
-export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Partial<Pick<Client, "download" | "release" | "server" | "token">>; t3: HostT3; home: string; scratch?: string; signal?: AbortSignal; onStop?: (scriptsStopped: Promise<void>) => void; timing?: Partial<typeof TIMING>; usageRoots?: UsageRoots; build?: Build; previewTiming?: Partial<typeof PREVIEW_TIMING>; bun?: string }): Promise<ServeEnd | undefined> {
+export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Partial<Pick<Client, "download" | "release" | "server" | "token">>; t3: HostT3; home: string; scratch?: string; stay?: Stay; signal?: AbortSignal; onStop?: (scriptsStopped: Promise<void>) => void; timing?: Partial<typeof TIMING>; usageRoots?: UsageRoots; build?: Build; previewTiming?: Partial<typeof PREVIEW_TIMING>; bun?: string; environmentFile?: string }): Promise<ServeEnd | undefined> {
   const { conf, c, t3 } = d;
   // This wrapper's build (a seam for tests: from source it is "dev", never behind).
   const build = d.build ?? { version: VERSION, buildTime: BUILD_TIME };
@@ -822,11 +884,15 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
   });
   let projects = await t3.projects();
   let providers = await t3.providers();
-  let advert = advertFrom(projects, providers, conf);
+  const environments = environmentsHere(conf, d.environmentFile);
+  let advert = advertFrom(projects, providers, conf, environments);
   const live = new Map<string, Live>();
   const scripts = new Map<string, ReturnType<typeof Bun.spawn>>();
   // The script runs in progress, until each is reported (or its report saved for the next start) and retired.
   const scriptRuns = new Set<Promise<void>>();
+  // Claim → its `prepare.sh` in progress (ADR 0029), and the launch it is a part of.
+  const preparing = new Map<string, Preparing>();
+  const preparingLaunch = new Map<string, Promise<void>>();
   /** Drained (SIGTERM or SIGINT): a script that ends now was interrupted by the wrapper, not failed. */
   const draining = () => !!d.signal?.aborted;
   // On a drain, every script's process group is asked to stop, then killed after `scriptGrace`; each run then
@@ -834,10 +900,11 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
   d.signal?.addEventListener("abort", () => {
     const previewsShut = previews.shut();
     for (const p of scripts.values()) killGroup(p, "SIGTERM");
-    const late = setTimeout(() => { for (const p of scripts.values()) killGroup(p, "SIGKILL"); }, drainLimits(conf).scriptGrace);
+    for (const p of preparing.values()) p.stop("the wrapper stopped");
+    const late = setTimeout(() => { for (const p of scripts.values()) killGroup(p, "SIGKILL"); }, drainLimits(conf, timing.drainSecond).scriptGrace);
     // A run an offer already in flight starts meanwhile is waited for too (it never spawns: see runScript).
     const settled = async (): Promise<void> => {
-      while (scriptRuns.size) await Promise.allSettled([...scriptRuns]);
+      while (scriptRuns.size || preparingLaunch.size) await Promise.allSettled([...scriptRuns, ...preparingLaunch.values()]);
       clearTimeout(late);
       await previewsShut;
     };
@@ -877,6 +944,13 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
   if (existsSync(`${HOME}/state.json`)) {
     for (const l of JSON.parse(readFileSync(`${HOME}/state.json`, "utf8")) as Live[]) {
       if (l.kind === "script") l.pending ??= { outcome: "wrapper_restarted", error: "the wrapper restarted while the script ran" };
+      if (l.preparing) {
+        // Its agent never started, so its thread goes back to the queue. Its process may have outlived the wrapper; the PID may be another's by now.
+        if (bornAt(l.preparing.pid) === l.preparing.born) signalGroup(l.preparing.pid, "SIGKILL");
+        delete l.preparing;
+        l.pending ??= { outcome: "host_terminating", error: "the wrapper restarted while prepare.sh ran", preparing: true };
+        if (!l.uncreated) l.park = true;
+      }
       delete l.launching;
       live.set(l.claimId, l);
     }
@@ -924,7 +998,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
   // the end whatever it still holds, it says goodbye as on SIGTERM, so it is pruned and its fleet.max slot is free for its
   // replacement at once. A goodbye that fails on the network, a timeout, a 5xx, 408 or 429 is retried each heartbeat until
   // the session ends; a 401 `unauthenticated` ends it as lost, and any other 4xx as recycled at once. A permanent wrapper
-  // retries every failure, as before.
+  // retries every failure, as before. A `stay` that is over (one claim taken, or idle for long enough) ends it the same way.
   let outcome: ServeEnd | undefined;
   const end = (why: ServeEnd) => {
     outcome ??= why;
@@ -937,14 +1011,19 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
     return true;
   };
   const expiresAt = hello.ephemeral && typeof hello.session_expires_in_s === "number" ? Date.now() + hello.session_expires_in_s * 1000 : null;
-  const retiring = () => expiresAt !== null && Date.now() >= expiresAt - timing.recycleDrain;
-  // What the disk that goes with the task still holds for the server: queued (or in-flight) uploads, parked captures
-  // T3 refused (a retiring wrapper releases them, see the heartbeat) and releases.
-  const owesNothing = () => live.size === 0 && finishing.size === 0 && uploads.length === 0 && releases.size === 0 && ![...parked.values()].some((p) => p.releasing || p.capture);
-  const recycleDue = () => retiring() && (owesNothing() || Date.now() >= expiresAt! - timing.recycleMargin);
+  // Why its `stay` is over; null while it is not. A restart that finds the one claim still here takes no other.
+  const ONE_CLAIM = "it took its one claim (--once)";
+  let stayOver: string | null = d.stay?.once && live.size ? ONE_CLAIM : null;
+  const retiring = () => stayOver !== null || (expiresAt !== null && Date.now() >= expiresAt - timing.recycleDrain);
+  // Nothing under way here. A parked capture T3 refused does not count: only a retiring wrapper retries it (see the
+  // heartbeat), so one that waited for it before it retires (`--idle-timeout`) would never leave.
+  const idle = () => live.size === 0 && finishing.size === 0 && uploads.length === 0 && releases.size === 0 && ![...parked.values()].some((p) => p.releasing);
+  // What the disk that goes with the task still holds for the server: queued (or in-flight) uploads, releases and those captures.
+  const owesNothing = () => idle() && ![...parked.values()].some((p) => p.capture);
+  const recycleDue = () => retiring() && (owesNothing() || (expiresAt !== null && Date.now() >= expiresAt - timing.recycleMargin));
   let byeFailures = 0;
   const recycle = async (): Promise<void> => {
-    if (!byeFailures) log(`its session ends at ${new Date(expiresAt!).toISOString()}: stepping aside${live.size ? `; ${live.size} live claim(s) follow the channel's on_lost (held by default)` : ""}${uploads.length ? `; ${uploads.length} upload(s) are dropped` : ""}`);
+    if (!byeFailures) log(`${stayOver ?? `its session ends at ${new Date(expiresAt!).toISOString()}`}: stepping aside${live.size ? `; ${live.size} live claim(s) follow the channel's on_lost (held by default)` : ""}${uploads.length ? `; ${uploads.length} upload(s) are dropped` : ""}`);
     try {
       await c.call("host.bye", {}, { reason: "terminate" });
       end("recycled");
@@ -954,12 +1033,12 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
       log(`bye: ${e instanceof ApiError ? e.code : e}`);
       // Refused for good (another 4xx): nothing to retry. The session gone meanwhile: the sweeper frees the slot.
       if (e instanceof ApiError && e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status)) end("recycled");
-      else if (Date.now() >= expiresAt!) end("lost");
+      else if (expiresAt !== null && Date.now() >= expiresAt) end("lost");
       // Otherwise (the network, a timeout, 5xx, 408, 429): still drained, it says goodbye again next heartbeat.
     }
   };
   if (hello.lead_lane) await agentSession().catch((e) => log(`agent session: ${e instanceof ApiError ? e.code : e}`));
-  const advertised = () => `${advert.workspaces.join(", ") || "no workspaces"}; ${advert.runs.length} models; ${conf.runtime_mode}`;
+  const advertised = () => `${advert.workspaces.join(", ") || "no workspaces"}; ${advert.runs.length} models; ${conf.runtime_mode}${environments.length ? `; environments: ${environmentsText(environments)}` : ""}`;
   log(`serving @${member}: ${advertised()}`);
   // Self-upgrade when idle: check hourly; with no live claim, replace the binary and exit so the
   // service manager restarts the new version (exit 75 = "temporary failure, restart me").
@@ -983,7 +1062,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
     void Promise.all([t3.projects(), t3.providers()]).then(async ([pj, pv]) => {
       projects = pj;
       providers = pv;
-      const next = advertFrom(pj, pv, conf);
+      const next = advertFrom(pj, pv, conf, environments);
       if (JSON.stringify(next) === JSON.stringify(advert)) return;
       await c.call("host.hello", {}, { version: VERSION, ...next, ...disk() });
       advert = next;
@@ -1072,7 +1151,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
     deliveries.delete(l.claimId);
     save();
     dropClaimDirs(l.claimId);
-    if (l.worktree && !rec) await dropWorktree(l.worktree); // a kept or released conversation keeps it until then
+    if (l.worktree && !rec) await dropWorktree(l.worktree, !!l.uncreated); // a kept or released conversation keeps it until then
   };
 
   // Claim → its finish in progress. Only `retire` finishes an entry, so the heartbeat and a launch
@@ -1115,6 +1194,12 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
    * lapses, affinity brings the thread back here, and the next heartbeat interrupts the wind-down.
    */
   const retirePrevious = async (threadId: string, claimId: string): Promise<void> => {
+    // Its agent was still being prepared for: this offer says that claim is over, so its launch ends first.
+    for (const [id, run] of preparingLaunch) {
+      if (id === claimId || live.get(id)?.threadId !== threadId) continue;
+      preparing.get(id)?.stop("its claim ended");
+      await run;
+    }
     const old = [...live.values()].find((x) => x.threadId === threadId && x.claimId !== claimId && x.kind === "agent" && !x.launching && !x.pending);
     if (!old) return;
     if (!finishing.has(old.claimId)) {
@@ -1132,7 +1217,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
         if (Date.now() >= until) {
           old.superseded = true;
           save();
-          throw new Error(`the run of ${old.claimId} is still winding down; leaving this offer to lapse`);
+          throw new WindingDown(`the run of ${old.claimId} is still winding down; leaving this offer to lapse`);
         }
         await nap(timing.idlePoll);
       }
@@ -1140,13 +1225,13 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
     await retire(old);
   };
 
-  /** Remove a worktree that holds nothing: no changes and no commits past its base. */
-  const dropWorktree = async (wt: Worktree): Promise<void> => {
+  /** Remove a worktree that holds nothing: no changes and no commits past its base. `unused`: no agent ever had it, so what is there is `prepare.sh`'s. */
+  const dropWorktree = async (wt: Worktree, unused = false): Promise<void> => {
     const dirty = await sh(["git", "-C", wt.path, "status", "--porcelain"]).catch(() => "x");
     const ahead = await sh(["git", "-C", wt.path, "rev-list", "--count", `${wt.base}..HEAD`]).catch(() => "1");
-    if (!dirty && ahead === "0") {
+    if (unused || (!dirty && ahead === "0")) {
       await previews.endIn(wt.path);
-      await sh(["git", "-C", wt.repo, "worktree", "remove", wt.path]).catch(() => {});
+      await sh(["git", "-C", wt.repo, "worktree", "remove", ...(unused ? ["--force"] : []), wt.path]).catch(() => {});
       await sh(["git", "-C", wt.repo, "branch", "-D", wt.branch]).catch(() => {});
     }
   };
@@ -1202,7 +1287,8 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
   const report = async (l: Live, outcome: NonNullable<Live["pending"]>): Promise<void> => {
     l.pending = outcome;
     save();
-    const resume = l.worktree ? { branch: l.worktree.branch, worktree: l.worktree.path, t3_thread_id: l.t3ThreadId ?? null, outcome: outcome.outcome } : undefined;
+    // Its conversation was never made, and a worktree of its own goes with the claim: nothing to resume.
+    const resume = l.worktree && !l.uncreated ? { branch: l.worktree.branch, worktree: l.worktree.path, t3_thread_id: l.t3ThreadId ?? null, outcome: outcome.outcome } : undefined;
     await c.call("claims.report", { id: l.claimId }, { ...outcome, ...(resume ? { resume } : {}) });
     delete l.pending;
     l.ended = true;
@@ -1256,7 +1342,31 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
     delivering.set(l.claimId, p);
   };
 
-  const launchAgent = async (o: Offer, member: string): Promise<void> => {
+  /**
+   * Run the `prepare.sh` of the step's environment (ADR 0029) in the claim's worktree, and give the file of variables it
+   * wrote (null: none). `onPrepare`: it runs, which can take minutes. Throws what the launch then reports: a failure, or that the wrapper or the claim's end stopped it.
+   */
+  const prepare = async (o: Offer, l: Live, dir: string, secrets: { var: string; value: string }[], onPrepare: () => void): Promise<string | null> => {
+    // The server offers no such step (`environmentProblem`): never in a shared checkout.
+    if (!l.worktree) throw new Error("prepare.sh runs only in a worktree of the step's own, and this run has none");
+    const envFile = `${dir}/prepare.env`;
+    let r: PrepareResult = { ok: false, stopped: true, error: "the wrapper stopped", log: "" };
+    if (!draining() && !l.endedAt) {
+      const p = startPrepare({ script: o.prepare!, dir, worktree: l.worktree.path, scratch: scratchOf(o.claim_id), envFile, secrets, limit: timing.prepare, grace: timing.prepareGrace });
+      preparing.set(o.claim_id, p);
+      l.preparing = { pid: p.pid, born: bornAt(p.pid) };
+      save();
+      log(`preparing ${o.thread.id} for environment ${"runner" in o.run ? "" : o.run.environment}`);
+      onPrepare();
+      r = await p.done.finally(() => preparing.delete(o.claim_id));
+      delete l.preparing;
+      save();
+    }
+    if (!r.ok) throw new PrepareFailed(r);
+    return existsSync(envFile) && statSync(envFile).size ? envFile : null;
+  };
+
+  const launchAgent = async (o: Offer, member: string, onPrepare: () => void): Promise<void> => {
     if ("runner" in o.run) return;
     const run = o.run;
     const { project, effort, options, settings } = runHere(o, run, { projects, providers, conf });
@@ -1271,13 +1381,18 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
     const dir = `${HOME}/claims/${o.claim_id}`;
     ownScratchDir(SCRATCH, scratchOf(o.claim_id));
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (!o.lead) writeFileSync(`${dir}/token`, o.claim_token!, { mode: 0o600 });
     // Everything needed to find this launch again is persisted before activation (restart-safe),
     // including the parked conversation it takes over (see reclaimParked).
     const l: Live = { claimId: o.claim_id, threadId: o.thread.id, member, kind: "agent", ...(o.lead ? { lead: true } : {}), launching: true, startedAt: Date.now(), sensitive: o.thread.sensitive, ...(o.thread.trust === "untrusted" ? { untrusted: true } : {}), ...(o.thread.transcript ? { transcript: o.thread.transcript } : {}), provider: run.provider, model: run.model, settings, ...(o.step ? { step: o.step } : {}), ...(prev ? { continuing: prev } : {}) };
     live.set(o.claim_id, l);
     save();
-    if (!o.lead) previews.open(previewClaim(l));
+    const giveToken = () => {
+      if (o.lead) return;
+      writeFileSync(`${dir}/token`, o.claim_token!, { mode: 0o600 });
+      previews.open(previewClaim(l));
+    };
+    // `prepare.sh` never sees the claim's token: it is written once that is over.
+    if (o.prepare === undefined) giveToken();
     // Held by this launch now, so it leaves the parked set: a heartbeat release cannot settle it mid-launch.
     if (prev) {
       parked.delete(prev.claimId);
@@ -1336,6 +1451,13 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
         delete l.continuing;
         save();
       }
+      let given: Awaited<ReturnType<typeof secretsFile>> | undefined;
+      let prepared: { env: string | null } | undefined;
+      if (o.prepare !== undefined) {
+        given = await secretsFile(o, dir);
+        prepared = { env: await prepare(o, l, dir, given.secrets, onPrepare) };
+        giveToken();
+      }
       if (!cont) {
         delete l.uncreated; // from here T3 may have it, even if the create below fails
         save();
@@ -1345,7 +1467,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
         });
       }
       await c.call("claims.started", { id: o.claim_id }, { t3_thread_id: l.t3ThreadId });
-      const envFile = await secretsFile(o, dir);
+      given ??= await secretsFile(o, dir);
       // The skill as pinned for this thread (not whatever is installed globally), in the claim directory.
       for (const [path, text] of Object.entries(o.skill)) {
         const dest = `${dir}/${path}`;
@@ -1353,7 +1475,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
         writeFileSync(dest, text);
       }
       const delta = deltaFor(o, cont ? prev! : null);
-      const text = launchText({ o, member, server: conf.server, home: HOME, agentDir, dir, scratch: scratchOf(o.claim_id), envFile, cont, delta, note: staleNote() });
+      const text = launchText({ o, member, server: conf.server, home: HOME, agentDir, dir, scratch: scratchOf(o.claim_id), envFile: given.file, prepared, cont, delta, note: staleNote() });
       // Every file on the thread is saved under this claim (the parked claim's folder went with it),
       // but a continued conversation already saw the images it was sent: only new ones are attached,
       // and the prompt marks which files are new (ADR 0011). A lead's thread lives as long as its
@@ -1447,32 +1569,50 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
       await report(l, { outcome: "wrapper_restarted", error: "the wrapper stopped while the script ran" }).catch(() => {});
     } else if (!ended) {
       // Delivered values never leave the host in an error report.
-      const scrubbed = delivered.reduce((s, v) => (v.length >= 4 ? s.split(v).join("[secret]") : s), stderr);
-      await report(l, { outcome: "script_error", exit_code: code, stderr_tail: scrubbed.slice(-8192) || "the script ended without taking an exit" }).catch(() => {});
+      await report(l, { outcome: "script_error", exit_code: code, stderr_tail: withoutSecrets(stderr, delivered).slice(-8192) || "the script ended without taking an exit" }).catch(() => {});
     }
     if (ended || !l.pending) await retire(l);
     log(`script ${o.run.script} for ${o.thread.id} exited ${code}${ended ? "" : " without an exit"}`);
   };
 
   /** Launch an agent offer; a launch that fails is reported and finished. */
-  const launch = (o: Offer): Promise<void> => launchAgent(o, member).catch(async (e) => {
+  const launch = (o: Offer, onPrepare = () => {}): Promise<void> => launchAgent(o, member, onPrepare).catch(async (e) => {
     log(`launch of ${o.thread.id} failed: ${e instanceof Error ? e.message : e}`);
     const l = live.get(o.claim_id);
-    // Report an unrecorded lead launch failure immediately so its unseen inputs return after the retry pause.
-    if (!l && o.lead) await c.call("claims.report", { id: o.claim_id }, { outcome: "run_failed", error: String(e).slice(0, 500) }).catch(() => {});
+    // Report an unrecorded lead launch failure immediately so its unseen inputs return after the retry pause. A wrapper that
+    // leaves early (`stay`) reports its own too: it is gone before the offer lapses, and a goodbye counts nothing against the thread, so
+    // one that never launches would start a machine after another. One it refused on purpose (`WindingDown`) did not fail.
+    if (!l && (o.lead || ((d.stay?.once || d.stay?.idleTimeout) && !(e instanceof WindingDown)))) await c.call("claims.report", { id: o.claim_id }, { outcome: "run_failed", error: String(e).slice(0, 500) }).catch(() => {});
     if (!l) return;
     delete l.launching;
-    await report(l, { outcome: "run_failed", error: String(e).slice(0, 500) }).catch(() => {});
+    await report(l, e instanceof PrepareFailed ? e.outcome : { outcome: "run_failed", error: String(e).slice(0, 500) }).catch(() => {});
     if (!l.pending) await retire(l);
   });
+
+  /** `launch`, but only until its `prepare.sh` starts when it has one: that can take minutes, and other offers must not wait. */
+  const start = (o: Offer): Promise<void> => (o.prepare === undefined ? launch(o) : new Promise((next) => {
+    preparingLaunch.set(o.claim_id, launch(o, next).catch((e) => log(`launch of ${o.thread.id}: ${e instanceof Error ? e.message : e}`)).finally(() => {
+      preparingLaunch.delete(o.claim_id);
+      next();
+    }));
+  }));
 
   // The offer loop. Every tracked execution counts until it has stopped, including runs winding
   // down after their claim ended.
   const loop = (async () => {
+    // Idle since: something was last under way here (`idle`), or it started.
+    let idleSince = Date.now();
     for (;;) {
       if (stopping()) return;
       if (holdUnreported() || retiring()) {
-        await nap(5_000);
+        await nap(timing.held);
+        continue;
+      }
+      // Judged between two polls, so no offer is on its way when it leaves.
+      if (!idle()) idleSince = Date.now();
+      const idleLeft = d.stay?.idleTimeout === undefined ? Infinity : idleSince + d.stay.idleTimeout - Date.now();
+      if (idleLeft <= 0) {
+        stayOver = `it had nothing to do for ${Math.round(d.stay!.idleTimeout! / 1000)} s (--idle-timeout)`;
         continue;
       }
       // At capacity, only a run staged *now* (ADR 0004) is taken; a short poll looks again for a free slot.
@@ -1482,15 +1622,20 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
       const full = tracked.length >= conf.capacity;
       try {
         const asked = ++polls;
-        const o = await c.call<Offer | { offer: null }>("host.offer", {}, full ? { wait_ms: 5_000, now_only: true, tracked } : { wait_ms: 25_000, tracked }, undefined, { signal: AbortSignal.timeout(40_000) });
+        const o = await c.call<Offer | { offer: null }>("host.offer", {}, full ? { wait_ms: 5_000, now_only: true, tracked } : { wait_ms: Math.min(25_000, idleLeft), tracked }, undefined, { signal: AbortSignal.timeout(40_000) });
         if (!("claim_id" in o)) continue;
         const limited = onHeld(o, asked);
-        if (limited) log(limited);
-        else if ("runner" in o.run) {
+        if (limited) {
+          log(limited);
+          continue;
+        }
+        if ("runner" in o.run) {
           const run = runScript(o, member).catch((e) => log("script failed", e)).finally(() => scriptRuns.delete(run));
           scriptRuns.add(run);
         }
-        else await launch(o);
+        else await start(o);
+        // Only now: the claim is held here, so the heartbeat does not find a wrapper that owes nothing.
+        if (d.stay?.once) stayOver = ONE_CLAIM;
       } catch (e) {
         if (sessionLost(e, "offer")) return;
         log(`offer: ${e instanceof ApiError ? e.code : e}`);
@@ -1505,7 +1650,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
     for (;;) {
       if (stopping()) return;
       if (holdUnreported()) {
-        await nap(5_000);
+        await nap(timing.held);
         continue;
       }
       try {
@@ -1559,7 +1704,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
       lastBeat = Date.now();
       previews.heard(hb.previews);
       // Claims a restart found still live, and every claim once a server turns previews on.
-      for (const l of live.values()) if (l.kind === "agent" && !l.lead) previews.open(previewClaim(l));
+      for (const l of live.values()) if (l.kind === "agent" && !l.lead && !l.launching) previews.open(previewClaim(l));
       for (const m of sent.values()) m.commit();
       save();
     } catch (e) {
@@ -1587,7 +1732,10 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
       if (!l || finishing.has(l.claimId)) continue;
       // A launch settles first, but an end meanwhile is recorded: the launch then sends nothing.
       if (l.launching) {
-        if (x.claim_status === "ended" || x.pause) ended(l, x);
+        if (x.claim_status === "ended" || x.pause) {
+          ended(l, x);
+          preparing.get(l.claimId)?.stop("its claim ended");
+        }
         continue;
       }
       if (l.pending) {
@@ -1684,6 +1832,7 @@ export async function serve(d: { conf: HostConf; c: Pick<Client, "call"> & Parti
       if (p) killGroup(p);
       return;
     }
+    preparing.get(l.claimId)?.stop(why);
     const rs = l.t3ThreadId ? await t3.runState(l.t3ThreadId).catch(() => null) : null;
     // A claim retired meanwhile no longer owns the conversation: the run there may be a newer claim's.
     if (rs?.running && rs.runId && owns(l)) {

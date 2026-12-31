@@ -1,7 +1,9 @@
 // Prompt assembly: process part ≤ 4 KB, total ≤ 8 KB, inputs truncated with a pointer.
 import { createHash } from "node:crypto";
 import { canonical, type Channel } from "./config.ts";
+import { environmentState, type StepEnvironment } from "./environments.ts";
 import { renderExits } from "./exits.ts";
+import { fenceUntrusted } from "./fence.ts";
 import { formatBytes, type FileMeta } from "./files.ts";
 import { PROMPT_BUDGET } from "./reroute.ts";
 import { hashedProcess } from "./runs.ts";
@@ -38,7 +40,13 @@ export interface PromptInput {
   seat?: boolean;
   /** The lineage's owner's handle (ADR 0020): whose work this is, e.g. for branch names. */
   owner?: string | null;
+  /** The environment its step names (ADR 0029). */
+  environment?: StepEnvironment | null;
 }
+
+/** What is installed where the run is: said on every claim, since a conversation may continue on a machine built since. */
+const environmentLine = (e: PromptInput["environment"]): string[] =>
+  !e ? [] : [`Environment: \`${e.name}\`, ${environmentState(e)}.${e.files.length ? ` What it installs: ${e.files.map((f) => `\`mue config-show ${f} --rev ${e.rev}\``).join(", ")}.` : ""}`];
 
 /** Ending the turn ends the run: the wrapper reports the claim unfinished and gives the thread away. */
 const NO_BACKGROUND = "Ending your turn ends this run: if no exit was taken, the claim is reported unfinished and the thread goes back to the queue. Never end your turn while work you started is still running (a build, test run or crawl in the background): wait for it in this turn, then take the exit.";
@@ -127,6 +135,7 @@ export function renderPrompt(p: PromptInput): string {
     heading(p.thread, by),
     `Channel: ${p.channel.path} (${p.channel.title}). You work it as @${p.agentHandle}.`,
     ...(p.owner ? [`Lineage owner: @${p.owner}.`] : []),
+    ...environmentLine(p.environment),
     "",
     "## Start",
     `Run \`mue claim ${p.thread.id}\` first. Whenever any mue command answers claim_superseded or offer_lapsed, stop at once: the work is no longer yours. Never log in or use another token.`,
@@ -172,6 +181,7 @@ export function renderContinuation(p: Omit<PromptInput, "previous" | "previousBy
   const by = p.directedBy ?? OWNER_RUN;
   const head = [
     heading(p.thread, by),
+    ...environmentLine(p.environment),
     "",
     "## Start",
     `Run \`mue claim ${p.thread.id}\` first. Whenever any mue command answers claim_superseded or offer_lapsed, stop at once: the work is no longer yours. Never log in or use another token.`,
@@ -200,17 +210,6 @@ export function renderContinuation(p: Omit<PromptInput, "previous" | "previousBy
     else input.push(replyPart(`\n\n**@${r.author}:**`, r, by));
   }
   return head + clipParts(input, room, `mue thread ${p.thread.id}`) + asked + tail;
-}
-
-/**
- * Fence untrusted text as data: the one fence for prompts and for stored outside text (webhooks, chat connectors). The
- * fence is longer than any backtick run in the text, so the text cannot close it early.
- */
-export function fenceUntrusted(text: string): string {
-  let n = 3;
-  for (const m of text.matchAll(/`+/g)) n = Math.max(n, m[0].length + 1);
-  const ticks = "`".repeat(n);
-  return `${ticks}untrusted\n${text}\n${ticks}`;
 }
 
 /** The text inside a stored `fenceUntrusted` block; any other text whole. */
@@ -289,6 +288,8 @@ export interface LeadPromptInput {
   feed?: string | null;
   /** The timer that woke this wake (`mue lead-wake`): when it was set for, and its note when its setter is trusted. */
   timer?: { at: Date; note: string | null } | null;
+  /** The environment its lead channel's run names (ADR 0029). */
+  environment?: PromptInput["environment"];
 }
 
 /** The timer that woke the lead, after the feed. */
@@ -321,6 +322,7 @@ export function renderLeadPrompt(p: LeadPromptInput): string {
   const head = [
     `# Mue lead thread ${p.threadId}: ${p.project.title}`,
     `You are the lead of project \`${p.project.slug}\` (${p.project.title}), as @${p.agentHandle}. Template: \`${p.template?.name ?? "none"}\`.`,
+    ...environmentLine(p.environment),
     "",
     "## Start",
     LEAD_START,
@@ -406,8 +408,8 @@ export function leadShownFrom(p: Pick<LeadPromptInput, "threadId" | "channel" | 
 const feedSection = (feed: string | null | undefined) => (feed ? `\n\n## Feed\n${feed}` : "");
 
 /** A later wake in the same conversation: only the trusted messages it has not seen. */
-export function renderLeadContinuation(p: Pick<LeadPromptInput, "threadId" | "channel" | "project" | "cannotEditNotes" | "messages" | "omitted" | "ownAgentOf" | "feed" | "timer">): string {
-  const head = [`# Mue lead thread ${p.threadId}: ${p.project.title}`, "", "## Start", LEAD_START].join("\n");
+export function renderLeadContinuation(p: Pick<LeadPromptInput, "threadId" | "channel" | "project" | "cannotEditNotes" | "messages" | "omitted" | "ownAgentOf" | "feed" | "timer" | "environment">): string {
+  const head = [`# Mue lead thread ${p.threadId}: ${p.project.title}`, ...environmentLine(p.environment), "", "## Start", LEAD_START].join("\n");
   return head + "\n\n## New on the thread" + newsWindow(p).text + feedSection(p.feed) + timerSection(p.timer) + leadFinish(p);
 }
 

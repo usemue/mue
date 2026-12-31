@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { issueTicket } from "./auth.ts";
 import { backup } from "./backup.ts";
-import { active, bootstrap, dropContactAgents, dropContacts, dropDms, dropReroutes, dropRunAdapters, dropRunOptions, dropRunOverrides } from "./config.ts";
+import { active, bootstrap, dropSso, dropStepEnvironments } from "./config.ts";
 import { makeCtx, type Ctx } from "./context.ts";
 import { connect, connectTelemetry, migrate, type Sql } from "./db.ts";
 import { mayOffer, Tailer } from "./events.ts";
@@ -13,6 +13,7 @@ import { storeFrom, sweepFiles } from "./files.ts";
 import { buildApp, isLoopback, type SelfTelemetry } from "./http.ts";
 import { ensureDatabase, startCluster } from "./pgcluster.ts";
 import { seedFiles } from "./seed.ts";
+import { sweepAccounts } from "./sso-check.ts";
 import { sweep } from "./work.ts";
 import { reconcileProjects } from "./content.ts";
 import { opsTick } from "./schedule.ts";
@@ -27,9 +28,8 @@ import { selfMetrics } from "./telemetry-self-metrics.ts";
 import { gatewayPort, previewDomain } from "../domain/previews.ts";
 import { previewGateway, Tunnels } from "./preview-gateway.ts";
 import { startupClock } from "./startup.ts";
-import { dropOwnAgents, dropOwnAgentSetup, noticeOfflineOwnAgents } from "./own-agents.ts";
-import { dropBudgets, dropDevin, dropHostedAssistants, dropRunners, dropWork } from "./runners/admin.ts";
-import { adapterFor, RunnerLoop } from "./runners/loop.ts";
+import { noticeOfflineOwnAgents } from "./own-agents.ts";
+import { RunnerLoop } from "./runners/loop.ts";
 import { VERSION } from "../version.ts";
 
 /** Startup's phases, logged in one line once the server listens. The first is the process start and these imports. */
@@ -171,6 +171,10 @@ async function serve(ctx: Ctx): Promise<void> {
       }
     }).catch((e) => console.error("sweeper", e)).finally(() => setTimeout(tick, 15_000));
   }, 5_000);
+  // Whether the accounts people signed in with still exist (ADR 0030), in a loop of its own: a slow provider holds up nothing else.
+  setTimeout(function accountsTick() {
+    sweepAccounts(ctx).catch((e) => console.error("sign-in checks", e instanceof Error ? e.message : e)).finally(() => setTimeout(accountsTick, 15_000));
+  }, 5_000);
   // P2's leader jobs (analytics rollups, statement digests, alerts, escalation, the guard) every minute, on their own
   // lock and loop on the telemetry pool: never inside the sweep above (S1).
   setTimeout(function telemetryTick() {
@@ -244,7 +248,6 @@ switch (cmd) {
     break;
   case "admin": {
     const [sub, a1] = args;
-    const leftAtDevin = (left: string[]) => left.length && console.log(`these sessions could not be stopped, stop them at Devin: ${left.join(", ")}`);
     if (sub === "setup") {
       await ensureSeeded(ctx, flag("owner") ?? process.env["USER"] ?? "owner", flag("name") ?? flag("owner") ?? "Owner");
     } else if (sub === "login-url") {
@@ -305,72 +308,16 @@ WantedBy=default.target
       const url = process.env["MUE_DATABASE_URL"];
       const pg = url ? [url] : ["-h", `${HOME}/pg/sock`, "-p", String(process.env["MUE_PG_PORT"] ?? 54329), "mue"];
       console.log(backup(HOME, dest, pg, process.env["MUE_UPLOADS"]));
-    } else if (sub === "drop-run-adapters") {
-      // Before putting back a server from before ADR 0023 (docs/agents.md, Run adapters).
-      const { revisions } = await dropRunAdapters(ctx);
-      console.log(`took adapter: t3code out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-run-options") {
-      // Before putting back a server from before run options (docs/agents.md, Run options).
-      const { revisions } = await dropRunOptions(ctx);
-      console.log(`took T3 Code runs' options out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-run-overrides") {
-      // Before putting back a server from before run overrides (docs/agents.md, Run overrides).
-      const { revisions, threads } = await dropRunOverrides(ctx);
-      console.log(`ended ${threads} run override${threads === 1 ? "" : "s"}, and took overflow, run_override, run options and lead template runs out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-reroutes") {
-      // Before putting back a server from before channel reroutes (docs/agents.md, Channel reroutes).
-      const { revisions, reroutes } = await dropReroutes(ctx);
-      console.log(`lifted ${reroutes} reroute${reroutes === 1 ? "" : "s"}, and took ops.reroute and run options out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-contacts") {
-      // Before putting back a server from before Rolodex (docs/integrations.md, Rolodex).
-      const { revisions } = await dropContacts(ctx);
-      console.log(`took contacts: out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-contact-agents") {
-      // Before putting back a server from before agents wrote in Rolodex (docs/integrations.md, Rolodex).
-      const { revisions } = await dropContactAgents(ctx);
-      console.log(`took contacts.agents: out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-dms") {
-      // Before putting back a server from before Slack DM assistants (docs/integrations.md, Slack).
-      const { revisions, links } = await dropDms(ctx);
-      console.log(`unlinked ${links} direct message conversation${links === 1 ? "" : "s"}, and took dm: out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-own-agents") {
-      // Before putting back a server from before own agents (docs/agents.md, Own agents).
-      const { revisions, agents } = await dropOwnAgents(ctx);
-      console.log(`suspended ${agents} own agent${agents === 1 ? "" : "s"}, and took own_agents: and own_agent_of: out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-own-agent-setup") {
-      // Before putting back a server from before the setup guide (docs/agents.md, Own agents).
-      const { revisions } = await dropOwnAgentSetup(ctx);
-      console.log(`took own_agents.policy and setup_guidance out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-    } else if (sub === "drop-hosted-assistants") {
-      // Before putting back a server from before hosted assistants (docs/agents.md, Own agents).
-      const { revisions, left } = await dropHostedAssistants(ctx);
-      console.log(`took hosted assistants out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-      leftAtDevin(left);
-    } else if (sub === "drop-runners" && a1 === "--budgets") {
-      // Before putting back a server with cloud runners and without budgets (docs/agents.md, Cloud runners).
-      const { revisions, stopped, left } = await dropBudgets(ctx);
-      console.log(`took budget: and max_budget: out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-      if (stopped.length) console.log(`stopped ${stopped.join(", ")}, since that server holds no budget: start each again with mue runner-start <runner>`);
-      leftAtDevin(left);
-    } else if (sub === "drop-runners" && a1 === "--work") {
-      // Before putting back a server that runs leads on cloud runners and no work (docs/agents.md, Cloud runners).
-      const { revisions, ended, left } = await dropWork(ctx);
-      console.log(`ended ${ended} work claim${ended === 1 ? "" : "s"} on cloud runners, and took work: and environment: out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-      leftAtDevin(left);
-    } else if (sub === "drop-runners" && a1 === "--devin") {
-      // Before putting back a server that runs Factory alone (docs/agents.md, Cloud runners).
-      const { revisions, left } = await dropDevin(ctx);
-      console.log(`ended the Devin runners' runs, and took them and Devin runs out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-      leftAtDevin(left);
-    } else if (sub === "drop-runners" && a1 !== undefined) {
-      throw new Error(`drop-runners takes --devin, --work, --budgets or nothing, not ${a1}: without it, every runner and its computers go`);
-    } else if (sub === "drop-runners") {
-      // Before putting back a server from before cloud runners (docs/agents.md, Cloud runners).
-      const { revisions, left } = await dropRunners(ctx, adapterFor);
-      console.log(`ended the runners' wakes and keys, and took runners.yaml and cloud runs out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
-      if (left.length) console.log(`these computers and sessions are left, delete or stop them at the vendor: ${left.join(", ")}`);
+    } else if (sub === "drop-step-environments") {
+      // Before putting back a server from before environments on a wrapper's step (docs/agents.md, Environments).
+      const { revisions } = await dropStepEnvironments(ctx);
+      console.log(`took environment: out of T3 Code runs in ${revisions} configuration revision${revisions === 1 ? "" : "s"}: their steps go to any wrapper that offers the run. Start the older server now`);
+    } else if (sub === "drop-sso") {
+      // Before putting back a server from before sign-in providers (docs/self-hosting.md, Sign-in providers).
+      const { revisions, sessions, identities } = await dropSso(ctx);
+      console.log(`ended ${sessions} session${sessions === 1 ? "" : "s"} and unlinked ${identities} account${identities === 1 ? "" : "s"} of sign-in providers, and took auth:, emails: and delivery: server out of ${revisions} configuration revision${revisions === 1 ? "" : "s"}: start the older server now`);
     } else {
-      console.log("usage: mue-server admin setup|login-url <handle>|ticket <cli-login|host> <handle>|install-units|backup [dir]|drop-run-adapters|drop-run-options|drop-run-overrides|drop-reroutes|drop-contacts|drop-contact-agents|drop-dms|drop-own-agents|drop-own-agent-setup|drop-hosted-assistants|drop-runners [--devin|--work|--budgets]");
+      console.log("usage: mue-server admin setup|login-url <handle>|ticket <cli-login|host> <handle>|install-units|backup [dir]|drop-step-environments|drop-sso");
     }
     await tsql.end();
     await sql.end();

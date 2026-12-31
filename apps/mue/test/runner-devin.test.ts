@@ -7,14 +7,13 @@ import type { Actor } from "../src/domain/access.ts";
 import { compile } from "../src/domain/config.ts";
 import { sha256 } from "../src/domain/ids.ts";
 import type { Problem } from "../src/domain/problem.ts";
-import { droppedDevin } from "../src/domain/run-adapters.ts";
 import { active, createDraft, mergeDraft } from "../src/server/config.ts";
 import * as content from "../src/server/content.ts";
 import { buildApp } from "../src/server/http.ts";
 import { why } from "../src/server/ops.ts";
 import { overrideRun } from "../src/server/override.ts";
 import type { Session } from "../src/server/runners/adapter.ts";
-import { dropDevin, dropRunners, dropWork, listRunners, newRunnerKey, redeemWake, switchRunner } from "../src/server/runners/admin.ts";
+import { listRunners, newRunnerKey, redeemWake, switchRunner } from "../src/server/runners/admin.ts";
 import { devin } from "../src/server/runners/devin.ts";
 import { adapterFor, RunnerLoop, type MakeAdapter } from "../src/server/runners/loop.ts";
 import { setSecret } from "../src/server/secrets.ts";
@@ -543,64 +542,5 @@ describe("a lead", () => {
     await run(3);
     expect(s.status).toBe("exit");
     await switchRunner(env.ctx, ada, "cloud", false);
-  });
-});
-
-describe("going back", () => {
-  const all = async () => (await env.sql<{ files: Record<string, string> }[]>`select files from config_revisions`).map((r) => r.files);
-  const reload = async () => {
-    env.ctx.snapshots.clear();
-    env.snap = await active(env.ctx);
-  };
-
-  test("a base that Factory's and Devin's channels share keeps what is Factory's", () => {
-    const base = "process:\n  run: { adapter: factory, model: gemini-4-neon, workspace: main, budget: { max: 5 }, environment: droid }\n", child = (r: string) => JOBS("X")["channels/jobs/channel.yaml"].replace("run: { X }", `run: ${r}`).replace("title: jobs", "title: jobs\nextends: ../_run.yaml");
-    const files = { ...env.snap.files, "channels/_run.yaml": base, "channels/jobs/channel.yaml": child("{ adapter: devin, model: devin, options: { devin_mode: fusion } } # ours") };
-    compile("cf_x", files);
-    const out = { ...files, ...droppedDevin(files) };
-    expect(out["channels/_run.yaml"]).toBe(base);
-    expect(out["channels/jobs/channel.yaml"]).toContain("# ours");
-    expect(Object.values(out).join("\n")).not.toMatch(/adapter: devin|devin_mode/);
-    expect(compile("cf_x", out).channels.get("ch_jobs")!.run).toMatchObject({ adapter: "factory", model: "devin", budget: { max: 5 } });
-    expect(droppedDevin(out)).toEqual({});
-  });
-
-  test("--devin ends what runs there and takes it out of every revision; Factory goes on", async () => {
-    const { slug } = await project();
-    await content.editProject(env.ctx, ada, slug, { set: { lead_run: { adapter: "devin", model: "devin" } } });
-    expect(await code(dropDevin(env.ctx, make))).toBe("forbidden");
-    expect(await code(dropWork(env.ctx))).toBe("forbidden");
-    await content.editProject(env.ctx, ada, slug, { set: { lead_run: null } });
-    const th = await begun(), s = await session(th);
-    expect(await dropDevin(env.ctx, make)).toMatchObject({ left: [] });
-    expect([await state(th), s.status]).toEqual(["ready", "exit"]);
-    for (const files of await all()) {
-      expect(Object.values(files).join("\n")).not.toMatch(/adapter: devin|devin_mode/);
-      compile("cf_x", files);
-    }
-    await reload();
-    expect([...env.snap.runners.keys()]).toEqual(["plant"]);
-    expect(env.snap.runners.get("plant")!.work).not.toBeNull();
-    expect(await env.sql`select 1 from runner_sessions where runner = 'cloud'`).toHaveLength(0);
-    expect((await env.sql`select 1 from hosts where runner = 'plant' and pruned_at is null`)).toHaveLength(1);
-  });
-
-  test("--work and all of it take Devin out too, and name a session that could not be stopped", async () => {
-    await merge({ ...JOBS(), ...RUNNERS() });
-    await run();
-    const s = await session(await begun());
-    dev.faults = [{ match: /DELETE/, status: 500, times: 1 }];
-    expect(await dropWork(env.ctx)).toMatchObject({ left: [`https://app.devin.ai/sessions/${s.id} (cloud)`] });
-    for (const files of await all()) {
-      expect(Object.values(files).join("\n")).not.toMatch(/adapter: devin| work: \{/);
-      compile("cf_x", files);
-    }
-    await reload();
-    await merge({ ...JOBS(), ...RUNNERS() });
-    await dropRunners(env.ctx, make);
-    for (const files of await all()) {
-      expect(Object.values(files).join("\n")).not.toMatch(/adapter: (devin|factory)/);
-      compile("cf_x", files);
-    }
   });
 });

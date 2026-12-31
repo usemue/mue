@@ -6,7 +6,6 @@ import { createEffect, createMemo, createResource, createSignal, createUniqueId,
 import { agoText, api, ApiError, changes, problemText } from "../api.ts";
 import { COMPANY, lineOf, ROLE, SUMMARY_MAX, writtenTag, type Contact, type ContactGroup, type ContactTag, type KnownTag, type Proposal } from "../../domain/rolodex.ts";
 import { Icon } from "../icons.tsx";
-import { kept } from "../resource.ts";
 import { TagText } from "./docs-library.tsx";
 import type { Save } from "./rolodex-notes.tsx";
 import { Allowed, SourceMark, sourceName, TagBox } from "./rolodex-parts.tsx";
@@ -25,7 +24,13 @@ type Editing = "name" | "line" | "summary" | "tag" | null;
 /** One person, by ID or address, and every change to them. Call it where they are shown: it reads them, and again when something changes. */
 export function createPerson(ref: string) {
   const [res, { refetch, mutate }] = createResource(() => api<Person>("email.contacts.get", { id: ref }));
-  const data = kept(res);
+  // The last good value, as `kept` gives it, but also while a read is under way: the answer to a change (mutate) shows at
+  // once. It is always this person's, since `ref` never changes.
+  let last: Person | undefined;
+  const data = () => {
+    if (res.error === undefined && (res.state === "ready" || res.state === "refreshing")) last = res.latest;
+    return last;
+  };
   createEffect(on(changes, (c) => { if (c.n && (c.content || c.config || c.all || data()?.mail.some((t) => c.threads.includes(t.id)))) void refetch(); }, { defer: true }));
   const missing = () => failed(404);
   const failed = (status: number) => res.error instanceof ApiError && res.error.status === status;
@@ -48,7 +53,8 @@ export function createPerson(ref: string) {
     try {
       const contact = await call();
       if (contact) mutate((d) => (d ? { ...d, contact } : d));
-      else void refetch();
+      // A read under way may be from before the change: a new one takes its place.
+      if (!contact || res.loading) void refetch();
       setSaid(message);
     } catch (e) {
       const text = problemText(e);
@@ -72,8 +78,8 @@ export function createPerson(ref: string) {
   };
   /** From the notes, which say themselves what went wrong. */
   const saveNote: Save = async (call) => { const wrong = await write(call, ""); setErr(""); return wrong; };
-  /** After an undo or a redo: the person as they are now, null when they are not known here any more. */
-  const read = async () => { await refetch(); return missing() ? null : c() ?? null; };
+  /** After an undo or a redo: the person as they are now, null when they are not known here any more. From this read's own answer: a live update's read may have taken its place, and the page still has them as they were. */
+  const read = async () => (await refetch())?.contact ?? (missing() ? null : c() ?? null);
   const untag = async (t: ContactTag) => {
     if (await write(() => (t.agent ? api("email.contacts.undo", { id: t.id }, {}).then(read) : api<{ contact: Contact }>("email.contacts.untag", { id: c()!.id, tag: t.tag }).then((r) => r.contact)), "")) return;
     setOpen(null);

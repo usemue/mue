@@ -14,7 +14,7 @@ import { parseStack } from "../src/sdk/core.ts";
 import { buildBundle, listBugs, prepareWorkspace, runTrigger, indexHtml } from "../test/fixtures/telemetry/diagnosis/lib.ts";
 import { CHROMIUM, issuesChannelFiles } from "../test/telemetry-mock.ts";
 import type { Kit } from "./telemetry-bench-p2.ts";
-import { analyse, buildIssues, prepareProjects, runAgents } from "./telemetry-diagnosis.ts";
+import { analyse, buildIssues, corpusProblems, prepareProjects, runAgents } from "./telemetry-diagnosis.ts";
 import { loadCorpus } from "./telemetry-corpus.ts";
 
 type Rec = Record<string, unknown>;
@@ -677,13 +677,15 @@ export function audit(c: Cart): number[] { const i = c.items[0]!; return [sum(c.
     if (!Bun.which("claude")) return { status: "skip", reason: "claude is not on PATH (B22 is a recorded skip, not a pass)" };
     const all = listBugs();
     const bugs = scale.b22Bugs ? all.filter((b) => (scale.b22Bugs as readonly string[]).includes(b.id)) : all;
+    const work = join(k.TMP, "p3-b22-work");
+    mkdirSync(work, { recursive: true });
+    const problems = await corpusProblems(bugs, work);
+    if (problems.length) return { status: "fail", reason: `the corpus is not sound: ${problems.join("; ")}` };
     const mue = await k.startMue();
     await mue.apply(issuesChannelFiles("eng/diag", "diag", "ch_teldiag", "bench"));
     const gc = await mue.gateNew();
     const projects = await prepareProjects(mue, bugs, "eng/diag");
     const gate = await k.startGate(mue.url, gc);
-    const work = join(k.TMP, "p3-b22-work");
-    mkdirSync(work, { recursive: true });
     const cacheDir = join(k.TMP, `p3-b22-issues-${k.scaleName}`);
     let views;
     try {

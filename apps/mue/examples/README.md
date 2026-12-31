@@ -19,6 +19,10 @@ projects live in the workspace repo. A project's owner is not in its file: whoev
 - `databases/mue-telemetry.yaml` and `databases/mue-telemetry.sql`: Mue's own telemetry as a read-only, masked database
   (ADR 0012; [docs](../docs/data.md#your-own-telemetry-in-sql)).
 
+- `environments/monorepo/`: the environment of steps that work on Mue's own repository (ADR 0029;
+  [docs](../docs/agents.md#environments)). Copy the folder to `environments/monorepo/` in the configuration. A channel that
+  names it needs `worktree: true`, since it has a `prepare.sh`.
+
 Create the projects as the owner, the parent first. The seed's `foreman` is a member, like every agent it adds: only
 an admin may lead in the restricted `leads/admin`, so making it one is your choice, and the first line below. As an
 admin it can change the configuration from there. Without it, leave out `meta` and `--parent meta`.

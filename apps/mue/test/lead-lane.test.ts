@@ -989,7 +989,7 @@ describe("a worker class never leads (ADR 0014)", () => {
         const before = await issued();
         const pending = call();
         const waiting = async () => (await env.sql<{ n: number }[]>`select count(*)::int n from pg_stat_activity
-          where datname = current_database() and wait_event_type = 'Lock' and query ilike '%select 1 from members where id = $1 for update%'`)[0]!.n;
+          where datname = current_database() and wait_event_type = 'Lock' and query ilike '%select disabled_at from members where id = $1 for update%'`)[0]!.n;
         for (let i = 0; i < 200 && (await waiting()) !== 1; i++) await Bun.sleep(10);
         expect(await waiting()).toBe(1);
         await apply(files); // commits while the call waits

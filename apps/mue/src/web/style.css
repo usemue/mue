@@ -56,7 +56,9 @@ label.check input { width: auto; }
 .sidebar { display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); padding: 14px 10px 0; position: sticky; top: 0; height: 100dvh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
 .brand { display: flex; flex-shrink: 0; align-items: center; gap: 10px; padding: 6px 8px 22px; }
 .brand-name { font-size: 1.125rem; font-weight: 700; letter-spacing: -.02em; }
-.logo { width: 2rem; height: 2rem; border-radius: 9px; background: var(--accent); color: var(--accent-ink); display: inline-grid; place-items: center; font-size: 1.5rem; line-height: 1; font-weight: 800; letter-spacing: -.04em; flex-shrink: 0; }
+.logo { width: 2rem; height: 2rem; flex-shrink: 0; }
+.logo path:first-child { fill: var(--warn); }
+.logo path:last-child { fill: var(--agent); }
 .side-links { padding-bottom: 8px; flex-shrink: 0; }
 .side-navigation { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-color: var(--line2) transparent; padding-bottom: 8px; }
 /* Channels take the room; on a short screen the whole navigation scrolls, settings included. */
@@ -209,7 +211,7 @@ button.chip { cursor: pointer; min-height: 32px; font-family: inherit; }
 .exit-next { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 .exit-next .icon { width: 14px; height: 14px; flex-basis: 14px; }
 .list-summary { margin: 10px 4px 0; }
-.header-logo { width: 1.75rem; height: 1.75rem; font-size: 1.25rem; border-radius: 8px; }
+.header-logo { width: 1.75rem; height: 1.75rem; }
 .channel-details { font-size: 0.875rem; color: var(--muted); }
 .channel-details strong { color: var(--text); }
 .channel-details p { margin: 8px 0; }
@@ -847,6 +849,9 @@ summary { cursor: pointer; }
 .team-pick { display: flex; align-items: center; gap: 10px; padding: 6px 14px; margin: 0; cursor: pointer; color: var(--text); }
 .team-pick > input { width: auto; margin: 0; flex: none; }
 .team-pick:hover { background: var(--line); }
+.signup-teams { display: flex; flex-wrap: wrap; border: 0; padding: 0; margin: 10px 0 0; }
+.signup-teams .team-pick { padding: 6px 12px 6px 0; }
+.signup-teams .team-pick:hover { background: none; }
 
 /* Configuration and docs */
 .split { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 24px; }

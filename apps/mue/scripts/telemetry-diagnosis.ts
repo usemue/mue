@@ -13,7 +13,7 @@
 // truth (diagnosis), the hidden and visible tests in the agent's workspace after the run (fix, run by this harness).
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildBundle, installHiddenTest, listBugs, prepareWorkspace, runTests, runTrigger, indexHtml, type Bug } from "../test/fixtures/telemetry/diagnosis/lib.ts";
+import { applyPatch, buildBundle, hygiene, installHiddenTest, listBugs, prepareWorkspace, runTests, runTrigger, indexHtml, type Bug } from "../test/fixtures/telemetry/diagnosis/lib.ts";
 import { CHROMIUM } from "../test/telemetry-mock.ts";
 
 export const MODEL = "claude-sonnet-5-5";
@@ -73,6 +73,24 @@ function cutView(show: any, symbolicated: boolean): string {
   }
   lines.push(`platform: ${e.platform}`);
   return lines.join("\n");
+}
+
+/**
+ * What would leave the experiment nothing to measure, looked for before any agent runs: a hint an agent could read, or a
+ * patch that does not make its hidden test fail, and that test only. Empty: none.
+ */
+export async function corpusProblems(bugs: Bug[], work: string): Promise<string[]> {
+  const found = await Promise.all(bugs.map(async (bug) => {
+    const dir = join(work, `check-${bug.id}`), out: string[] = [];
+    prepareWorkspace(bug, dir, { hidden: true });
+    if (!(await runTests(dir, "visible")).ok) out.push(`${bug.id}: a visible test fails with the patch`);
+    if ((await runTests(dir, "hidden")).ok) out.push(`${bug.id}: the hidden test passes with the patch`);
+    applyPatch(bug, dir, { reverse: true });
+    if (!(await runTests(dir, "all")).ok) out.push(`${bug.id}: a test fails without the patch`);
+    rmSync(dir, { recursive: true, force: true });
+    return out;
+  }));
+  return [...hygiene(), ...found.flat()];
 }
 
 export interface DxProject { slug: string; release: string; num: number; key: string; id: string }
@@ -226,7 +244,7 @@ export function answerOf(text: string): RunResult["answer"] {
  * Diagnosis: the file path-suffix-matches the truth and the function matches (case-insensitive, `Class.` stripped, and
  * a trailing parenthetical dropped as the file's `:line` is: `setQty (line-quantity update, cart.ts:43)` is `setQty`).
  */
-export function scoreDiagnosis(truth: Bug["truth"], a: RunResult["answer"]): { diagnosis: boolean; file_only: boolean } {
+function scoreDiagnosis(truth: Bug["truth"], a: RunResult["answer"]): { diagnosis: boolean; file_only: boolean } {
   if (!a?.file) return { diagnosis: false, file_only: false };
   const f = a.file.replace(/\\/g, "/").replace(/^\.\//, "").replace(/:\d+(:\d+)?$/, "");
   const fileOk = f === truth.file || f.endsWith(`/${truth.file}`) || truth.file.endsWith(`/${f}`);
@@ -241,7 +259,7 @@ const WAIT_GRACE_MS = 30_000;
 const RETRIES = 3;
 const RETRY_WAIT_MS = 120_000;
 /** A run that never reached the task: an error after at most one turn. It is retried, and never scored. */
-export const unscored = (r: Pick<RunResult, "error" | "turns">): boolean => !!r.error && (r.turns ?? 0) <= 1;
+const unscored = (r: Pick<RunResult, "error" | "turns">): boolean => !!r.error && (r.turns ?? 0) <= 1;
 
 async function oneRun(o: { bug: Bug; arm: Arm; run: number; order: number; view: string; work: string; timeoutMs: number; maxTurns: number }): Promise<RunResult> {
   const ws = join(o.work, `run-${o.bug.id}-${o.arm}-${o.run}`);

@@ -34,6 +34,16 @@ export interface Actor {
   leadSession?: boolean;
   /** The project whose lead wake admitted this lead session (`claimChannel` set): the only project it leads in this request. */
   leadProject?: string;
+  /** Set on a session a sign-in provider began (ADR 0030): a session or ticket its member makes with it for themself ends when it does, and none is made once `session`, its own ID, ended. */
+  signIn?: SignIn & { session: string };
+}
+
+/** The provider account a session came from, and when its member signs in there again, however much the session is used (null: no such limit). */
+export interface SignIn {
+  identity: string;
+  until: Date | null;
+  /** When they signed in there, which a cap set later counts from (null: not known). */
+  at: Date | null;
 }
 
 /**

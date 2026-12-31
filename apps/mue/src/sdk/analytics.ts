@@ -11,7 +11,7 @@
 // PolyForm (Bugsink) source was consulted (A12). Web APIs only: one source for browsers, Bun and the CLI.
 import { formatDsn, parseDsn, serializeEnvelope } from "../telemetry/envelope.ts";
 import { scrubber } from "../telemetry/scrub.ts";
-import { backoffFor, clientReport, envelopeUrl, leanRequest, retryAfter, withTimeout, type Options } from "./core.ts";
+import { backoffFor, clientReport, envelopeUrl, globalTimeouts, leanRequest, retryAfter, withTimeout, type Options, type Timeouts } from "./core.ts";
 
 export type FlagValue = boolean | string;
 
@@ -33,6 +33,10 @@ export interface AnalyticsOptions extends Pick<Options, "dsn" | "release" | "env
   flagsTtl?: number;
   /** Where the ids live between runs; in memory for the client's lifetime without it. */
   storage?: KeyValueStorage;
+  /** The clock back-offs and `flagsTtl` are measured on (default `Date.now`); events carry the real time. */
+  now?: () => number;
+  /** The timers behind `flushInterval`, the end of a back-off and `flush()`'s timeout (default: the global ones). */
+  timers?: Timeouts;
 }
 
 export interface Analytics {
@@ -89,6 +93,8 @@ export function analytics(opts: AnalyticsOptions): Analytics {
   const maxEvents = opts.maxQueueEvents ?? 1000;
   const maxBytes = opts.maxQueueBytes ?? 1 << 20;
   const ttl = opts.flagsTtl ?? 30_000;
+  const now = opts.now ?? Date.now;
+  const timers = opts.timers ?? globalTimeouts;
 
   const read = (k: string): string | null => {
     try {
@@ -114,7 +120,7 @@ export function analytics(opts: AnalyticsOptions): Analytics {
   const queue: Queued[] = [];
   let queuedBytes = 0;
   let backoffUntil = 0;
-  const backingOff = () => Date.now() < backoffUntil;
+  const backingOff = () => now() < backoffUntil;
   /** Events thrown away while backing off: all of them, those a flush has answered for, and those the gate was not told of yet. */
   let thrown = 0;
   let flushed = 0;
@@ -124,18 +130,18 @@ export function analytics(opts: AnalyticsOptions): Analytics {
     unreported += n;
   };
   let inflight: Promise<void> | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: unknown;
 
   async function post(batch: Queued[]): Promise<void> {
     const { url, init } = leanRequest(dsn, CAPTURE_V1, { created_at: new Date().toISOString(), batch: batch.map((b) => b.ev) });
     let refused = (_: V1Event): boolean => true;
     try {
       const res = await send(url, init);
-      let s = backoffFor(res, "analytics");
+      let s = backoffFor(res, "analytics", now());
       const body: unknown = await res.json().catch(() => undefined);
       // `quota_limited: ["events"]`: nothing more until its `Retry-After` (60 s without one).
-      if (isObj(body) && Array.isArray(body["quota_limited"]) && body["quota_limited"].includes("events")) s = Math.max(s, retryAfter(res.headers.get("retry-after")));
-      if (s > 0) backoffUntil = Date.now() + s * 1000;
+      if (isObj(body) && Array.isArray(body["quota_limited"]) && body["quota_limited"].includes("events")) s = Math.max(s, retryAfter(res.headers.get("retry-after"), now()));
+      if (s > 0) backoffUntil = now() + s * 1000;
       // No event is sent twice: a `drop` result never is, and neither is a `retry` or a 429's batch (the gate counts
       // what it answered for, as on the errors wire).
       const results = isObj(body) && isObj(body["results"]) ? body["results"] : {};
@@ -182,7 +188,7 @@ export function analytics(opts: AnalyticsOptions): Analytics {
   const pump = (all: boolean) => {
     if (inflight) return;
     if (all) {
-      clearTimeout(timer);
+      timers.clearTimeout(timer);
       timer = undefined;
     }
     inflight = drain(all).finally(() => {
@@ -195,10 +201,10 @@ export function analytics(opts: AnalyticsOptions): Analytics {
   /** In a back-off the timer waits for its end. A report that failed then goes with the next event's, never on its own. */
   function schedule(): void {
     if (timer !== undefined || !(queue.length || (unreported && backingOff()))) return;
-    timer = setTimeout(() => {
+    timer = timers.setTimeout(() => {
       timer = undefined;
       pump(true);
-    }, Math.min(Math.max(flushInterval, backoffUntil - Date.now()), 2 ** 31 - 1));
+    }, Math.min(Math.max(flushInterval, backoffUntil - now()), 2 ** 31 - 1));
     (timer as { unref?: () => void }).unref?.();
   }
 
@@ -213,9 +219,9 @@ export function analytics(opts: AnalyticsOptions): Analytics {
   /** Fetch (or reuse) the current id's answer; true when one is in the cache for that id. */
   function load(): Promise<boolean> {
     const forId = id;
-    if (cache?.id === forId && Date.now() - cache.at < ttl) return Promise.resolve(true);
+    if (cache?.id === forId && now() - cache.at < ttl) return Promise.resolve(true);
     if (pending?.id === forId) return pending.p;
-    if (Date.now() < flagsBackoffUntil) return Promise.resolve(cache?.id === forId);
+    if (now() < flagsBackoffUntil) return Promise.resolve(cache?.id === forId);
     const p = (async () => {
       // A gate that never answers: the request is aborted, and the wait ends even if the transport ignores the signal.
       const signal = AbortSignal.timeout(FLAGS_TIMEOUT);
@@ -225,7 +231,7 @@ export function analytics(opts: AnalyticsOptions): Analytics {
       try {
         const { url, init } = leanRequest(dsn, "/flags?v=2", { token: dsn.publicKey, distinct_id: forId, ...(person ? { person_properties: person } : {}) });
         const res = await Promise.race([send(url, { ...init, signal }), timedOut]);
-        if (res.status === 429 || res.status === 503) wait = retryAfter(res.headers.get("retry-after")) * 1000;
+        if (res.status === 429 || res.status === 503) wait = retryAfter(res.headers.get("retry-after"), now()) * 1000;
         if (!res.ok) throw new Error(`flags: ${res.status}`);
         const body: unknown = await Promise.race([res.json(), timedOut]);
         // `errorsWhileComputingFlags` (a gate without its config) is no answer.
@@ -237,11 +243,11 @@ export function analytics(opts: AnalyticsOptions): Analytics {
           const v = isObj(d) ? (d["variant"] ?? d["enabled"]) : undefined;
           if (typeof v === "boolean" || typeof v === "string") flags[k] = v;
         }
-        cache = { id: forId, at: Date.now(), flags };
+        cache = { id: forId, at: now(), flags };
       } catch {
         // the last answer stands (stale is better than none); without one, every flag reads false. Not asked again
         // for `ttl`, or a 429/503's `Retry-After`.
-        flagsBackoffUntil = Date.now() + wait;
+        flagsBackoffUntil = now() + wait;
       }
       return cache?.id === forId;
     })();
@@ -254,8 +260,8 @@ export function analytics(opts: AnalyticsOptions): Analytics {
 
   const known = (): Record<string, FlagValue> => (cache?.id === id ? cache.flags : {});
 
-  /** Queue one event; `lost`: see `Queued`. */
-  function add(event: string, props?: Record<string, unknown>, lost?: () => unknown): void {
+  /** Queue one event; `lost`: see `Queued`; `ids`: random ids of the SDK's own, sent as they are (the card rule takes some). */
+  function add(event: string, props?: Record<string, unknown>, lost?: () => unknown, ids?: Record<string, string>): void {
     if (backingOff() && !lost) {
       throwAway(1);
       return schedule();
@@ -265,6 +271,7 @@ export function analytics(opts: AnalyticsOptions): Analytics {
       $lib: LIB, ...(opts.release ? { $release: opts.release } : {}), ...(opts.environment ? { $environment: opts.environment } : {}),
       ...Object.fromEntries(Object.entries(known()).map(([k, v]) => [`$feature/${k}`, v])),
       ...(props ? (scrub ? (scrub.value(props) as Record<string, unknown>) : props) : {}),
+      ...ids,
     };
     const ev: V1Event = { event, uuid: crypto.randomUUID(), distinct_id: id, timestamp: new Date().toISOString(), session_id: sessionId, properties };
     const bytes = JSON.stringify(ev).length;
@@ -290,9 +297,9 @@ export function analytics(opts: AnalyticsOptions): Analytics {
       // After a lost one, everything this id was given: what the lost one carried is set nowhere yet.
       const set = linked ? personProperties : person;
       linked = true;
-      add("$identify", { $anon_distinct_id: anonId, ...(set ? { $set: set } : {}) }, () => {
+      add("$identify", set ? { $set: set } : {}, () => {
         if (id === distinctId) linked = false;
-      });
+      }, { $anon_distinct_id: anonId });
     },
     reset() {
       id = anonId = crypto.randomUUID();
@@ -334,7 +341,7 @@ export function analytics(opts: AnalyticsOptions): Analytics {
         if (unreported) await report();
         flushed = thrown;
         return thrown === from && !queue.length;
-      })(), timeoutMs);
+      })(), timeoutMs, timers);
     },
   };
   return api;

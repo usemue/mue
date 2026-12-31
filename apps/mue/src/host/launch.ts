@@ -53,7 +53,7 @@ export function deltaFor(o: Offer, prev: Parked | null): string | null {
 }
 
 /** What a launch's text is written from. `cont`: it continues a conversation; `delta`: with this alone (`deltaFor`); `note`: a warning to put first. */
-export interface Launch { o: Offer; member: string; server: string; home: string; agentDir: string; dir: string; scratch: string; envFile: string | null; cont: boolean; delta: string | null; note: string | null }
+export interface Launch { o: Offer; member: string; server: string; home: string; agentDir: string; dir: string; scratch: string; envFile: string | null; /** Its environment's `prepare.sh` ran: the file of variables it wrote, null when it wrote none. */ prepared?: { env: string | null } | undefined; cont: boolean; delta: string | null; note: string | null }
 
 /** A file of the skill as pinned for the thread, in the claim directory; null when the server sent none. */
 const skillFile = (x: Launch, name: string): string | null => (x.o.skill[`skills/mue/${name}`] ? `${x.dir}/skills/mue/${name}` : null);
@@ -91,6 +91,7 @@ function workerPreamble(x: Launch, where: string): string[] {
     // The scratch directory goes with the claim: anything to keep belongs in the work itself.
     `MUE_SCRATCH_DIR (${x.scratch}) is this claim's private scratch directory, removed when the claim ends.`,
     ...(x.envFile ? [`Secrets for this step are in ${x.envFile}: load them with \`set -a; . ${x.envFile}; set +a\` when a command needs them; never print them.`] : []),
+    ...(x.prepared ? [`The \`prepare.sh\` of this step's environment has run in your worktree.${x.prepared.env ? ` It set variables in ${x.prepared.env}: load them with \`set -a; . ${x.prepared.env}; set +a\` in each command that needs them.` : ""}`] : []),
     "",
   ];
   const back = "Your earlier claim on this Mue thread has ended and the thread is back with you, in this same conversation.";

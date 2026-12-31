@@ -124,7 +124,7 @@ describe("a quiet lead thread is not read again", () => {
     });
     await ready;
     try {
-      expect(await leadOffer()).toBeNull(); // a wait would end in lock_timeout, an error
+      expect(await leadOffer()).toBeNull(); // a wait would outlast the holder: idle 10 s in its transaction, it is cut off and rejects
     } finally {
       release();
       await holder;
